@@ -1,0 +1,104 @@
+name: Build
+
+# Builds the Android APK and an unsigned iOS IPA (sign it with ESign or a similar app).
+# Every push to main builds both, kept as downloadable artifacts for 14 days; a tag
+# like v0.1.0 also attaches them to that tag's GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create the Android project
+        run: |
+          flutter create --org io.github.hoailam331 --project-name ytunes --platforms android,ios .
+          python3 tool/patch_platforms.py
+
+      - name: Packages and icons
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Build the APK
+        run: flutter build apk --release
+
+      - name: Name it
+        run: |
+          VERSION=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          mkdir -p out
+          cp build/app/outputs/flutter-apk/app-release.apk "out/ytunes-$VERSION-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*.apk
+          retention-days: 14
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create the iOS project
+        run: |
+          flutter create --org io.github.hoailam331 --project-name ytunes --platforms android,ios .
+          python3 tool/patch_platforms.py
+
+      - name: Packages and icons
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Build the app, unsigned
+        run: flutter build ios --release --no-codesign
+
+      - name: Package the IPA
+        run: |
+          VERSION=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          cd out
+          zip -qry "ytunes-$VERSION-ios-unsigned.ipa" Payload
+          rm -rf Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: out/*.ipa
+          retention-days: 14
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.ipa

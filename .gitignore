@@ -1,0 +1,21 @@
+# Flutter/Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+.DS_Store
+# The platform projects are generated in CI by `flutter create`
+android/
+ios/
+linux/
+macos/
+windows/
+web/
+test/widget_test.dart
+pubspec.lock

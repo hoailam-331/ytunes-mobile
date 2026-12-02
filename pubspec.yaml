@@ -1,0 +1,29 @@
+name: ytunes
+description: "Ytunes for Android and iOS: a YouTube Music client."
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  just_audio: any
+  just_audio_background: any
+
+dev_dependencies:
+  flutter_launcher_icons: any
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#0d0b16"
+  adaptive_icon_foreground: "assets/icon_foreground.png"
