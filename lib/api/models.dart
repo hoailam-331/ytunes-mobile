@@ -10,7 +10,13 @@ class Track {
   final String? artistId;
   final String? albumId;
 
-  const Track({required this.id, required this.title, this.artists = '', this.album, this.seconds, this.thumb, this.artistId, this.albumId});
+  /// Marked explicit (the "E" badge).
+  final bool explicit;
+
+  /// This song's place in a playlist, needed to remove or move it there.
+  final String? setVideoId;
+
+  const Track({required this.id, required this.title, this.artists = '', this.album, this.seconds, this.thumb, this.artistId, this.albumId, this.explicit = false, this.setVideoId});
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -21,6 +27,7 @@ class Track {
         if (thumb != null) 'thumb': thumb,
         if (artistId != null) 'artistId': artistId,
         if (albumId != null) 'albumId': albumId,
+        if (explicit) 'explicit': true,
       };
 
   static Track? fromJson(dynamic j) {
@@ -38,6 +45,7 @@ class Track {
       thumb: s('thumb'),
       artistId: s('artistId'),
       albumId: s('albumId'),
+      explicit: j['explicit'] == true,
     );
   }
 
@@ -88,7 +96,39 @@ class Collection {
   final String? thumb;
   final List<Track> tracks;
 
-  const Collection({required this.title, required this.subtitle, required this.tracks, this.thumb});
+  /// The playlist behind it (an album's is `OLAK5uy…`), to save it to the library.
+  final String? playlistId;
+
+  /// The signed-in account's own playlist, which it can edit.
+  final bool editable;
+  final String description;
+
+  const Collection({required this.title, required this.subtitle, required this.tracks, this.thumb, this.playlistId, this.editable = false, this.description = ''});
+}
+
+/// A chip at the top of Home ("Relax", "Workout"), or a mood in Moods & genres.
+class Mood {
+  final String title;
+  final String params;
+  final int color;
+
+  const Mood({required this.title, required this.params, this.color = 0});
+}
+
+class MoodGroup {
+  final String title;
+  final List<Mood> moods;
+
+  const MoodGroup({required this.title, required this.moods});
+}
+
+/// Home: its chips, shelves and the token for more shelves.
+class HomeFeed {
+  final List<Mood> chips;
+  final List<Shelf> shelves;
+  final String? more;
+
+  const HomeFeed({this.chips = const [], this.shelves = const [], this.more});
 }
 
 /// An artist's page.
@@ -97,8 +137,11 @@ class ArtistPage {
   final String? thumb;
   final List<Track> top;
   final List<Shelf> shelves;
+  final String? channelId;
+  final bool subscribed;
+  final String? subscribers;
 
-  const ArtistPage({required this.name, this.thumb, this.top = const [], this.shelves = const []});
+  const ArtistPage({required this.name, this.thumb, this.top = const [], this.shelves = const [], this.channelId, this.subscribed = false, this.subscribers});
 }
 
 /// A line of synced lyrics.

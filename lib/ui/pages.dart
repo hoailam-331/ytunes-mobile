@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../api/account.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
 import '../player.dart';
@@ -64,6 +65,57 @@ class CollectionPage extends StatefulWidget {
 
 class _CollectionPageState extends State<CollectionPage> {
   late Future<Collection> _future;
+  final Set<String> _removed = {};
+  String? _renamed;
+  bool? _saved;
+
+  Future<void> _menu(Collection c) async {
+    final id = c.playlistId;
+    if (id == null) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF1C1830),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 8),
+          ListTile(leading: const Icon(Icons.library_add_rounded), title: Text(tr('add_to_playlist')), onTap: () => Navigator.of(sheet).pop('add')),
+          if (c.editable) ...[
+            ListTile(leading: const Icon(Icons.edit_rounded), title: Text(tr('rename')), onTap: () => Navigator.of(sheet).pop('rename')),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFF6B6B)),
+              title: Text(tr('delete_playlist'), style: const TextStyle(color: Color(0xFFFF6B6B))),
+              onTap: () => Navigator.of(sheet).pop('delete'),
+            ),
+          ],
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'add':
+        await showAddToPlaylist(context, visible(c.tracks));
+      case 'rename':
+        final name = await askText(context, tr('rename'), initial: _renamed ?? c.title);
+        if (name == null || !mounted) return;
+        if (await attempt(context, () => YtMusic.instance.editPlaylist(id, title: name))) setState(() => _renamed = name);
+      case 'delete':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            backgroundColor: const Color(0xFF1C1830),
+            title: Text(tr('delete_confirm')),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(d).pop(false), child: Text(tr('cancel'))),
+              TextButton(onPressed: () => Navigator.of(d).pop(true), child: Text(tr('delete'), style: const TextStyle(color: Color(0xFFFF6B6B)))),
+            ],
+          ),
+        );
+        if (ok != true || !mounted) return;
+        if (await attempt(context, () => YtMusic.instance.deletePlaylist(id), done: tr('removed')) && mounted) Navigator.of(context).pop();
+    }
+  }
 
   @override
   void initState() {
@@ -86,7 +138,9 @@ class _CollectionPageState extends State<CollectionPage> {
             return Loading(error: snap.error, retry: () => setState(_load));
           }
           final c = snap.data!;
-          final minutes = c.tracks.fold<int>(0, (s, t) => s + (t.seconds ?? 0)) ~/ 60;
+          final tracks = visible(c.tracks).where((t) => !_removed.contains(t.setVideoId ?? t.id)).toList();
+          final minutes = tracks.fold<int>(0, (s, t) => s + (t.seconds ?? 0)) ~/ 60;
+          final signedIn = Account.instance.signedIn;
           final parts = c.subtitle.split(' • ');
           final artist = widget.isAlbum && parts.isNotEmpty ? parts.first : widget.card.subtitle;
           final rest = widget.isAlbum && parts.length > 1 ? parts.sublist(1).join(' • ') : '';
@@ -105,7 +159,7 @@ class _CollectionPageState extends State<CollectionPage> {
               const SizedBox(height: 20),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Text(c.title.isEmpty ? widget.card.title : c.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
+                child: Text(_renamed ?? (c.title.isEmpty ? widget.card.title : c.title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
               ),
               const SizedBox(height: 4),
               Padding(
@@ -116,19 +170,53 @@ class _CollectionPageState extends State<CollectionPage> {
                 const SizedBox(height: 4),
                 Text(rest, textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim, fontSize: 13, fontWeight: FontWeight.w600)),
               ],
+              if (c.description.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 10, 28, 0),
+                  child: Text(c.description, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                ),
+              if (signedIn && c.playlistId != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (!c.editable)
+                        _CircleAction(
+                          icon: _saved == true ? Icons.check_rounded : Icons.add_rounded,
+                          label: tr(_saved == true ? 'in_library' : 'add_library'),
+                          onTap: () async {
+                            final on = _saved != true;
+                            if (await attempt(context, () => YtMusic.instance.saveToLibrary(c.playlistId!, on), done: tr(on ? 'added_library' : 'removed_library'))) {
+                              setState(() => _saved = on);
+                            }
+                          },
+                        ),
+                      const SizedBox(width: 18),
+                      _CircleAction(icon: Icons.more_horiz_rounded, label: '', onTap: () => _menu(c)),
+                    ],
+                  ),
+                ),
               const SizedBox(height: 18),
-              PlayShuffle(tracks: c.tracks),
+              PlayShuffle(tracks: tracks),
               const SizedBox(height: 14),
-              for (var i = 0; i < c.tracks.length; i++)
+              for (var i = 0; i < tracks.length; i++)
                 SizedBox(
                   height: widget.isAlbum ? 54 : 66,
-                  child: TrackTile(track: c.tracks[i], tracks: c.tracks, index: i, showArt: !widget.isAlbum),
+                  child: TrackTile(
+                    track: tracks[i],
+                    tracks: tracks,
+                    index: i,
+                    showArt: !widget.isAlbum,
+                    playlistId: c.editable ? c.playlistId : null,
+                    onRemoved: c.editable ? () => setState(() => _removed.add(tracks[i].setVideoId ?? tracks[i].id)) : null,
+                  ),
                 ),
-              if (c.tracks.isNotEmpty)
+              if (tracks.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                   child: Text(
-                    '${c.tracks.length} ${tr('songs_count')}${minutes > 0 ? ', $minutes ${tr('minutes')}' : ''}',
+                    '${tracks.length} ${tr('songs_count')}${minutes > 0 ? ', $minutes ${tr('minutes')}' : ''}',
                     style: const TextStyle(color: Brand.textDim, fontSize: 14),
                   ),
                 ),
@@ -153,6 +241,7 @@ class ArtistScreen extends StatefulWidget {
 
 class _ArtistScreenState extends State<ArtistScreen> {
   late Future<ArtistPage> _future;
+  bool? _subscribed;
 
   @override
   void initState() {
@@ -224,6 +313,29 @@ class _ArtistScreenState extends State<ArtistScreen> {
                   ],
                 ),
               ),
+              if (a.channelId != null && Account.instance.signedIn)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 0),
+                  child: Row(children: [
+                    Builder(builder: (context) {
+                      final on = _subscribed ?? a.subscribed;
+                      return OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: on ? Brand.textDim : Brand.accentText,
+                          side: BorderSide(color: on ? Brand.divider : Brand.accentText),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                        ),
+                        icon: Icon(on ? Icons.check_rounded : Icons.add_rounded, size: 18),
+                        label: Text(tr(on ? 'subscribed' : 'subscribe')),
+                        onPressed: () async {
+                          if (await attempt(context, () => YtMusic.instance.subscribe(a.channelId!, !on))) setState(() => _subscribed = !on);
+                        },
+                      );
+                    }),
+                    const SizedBox(width: 12),
+                    if (a.subscribers != null) Flexible(child: Text(a.subscribers!, style: const TextStyle(color: Brand.textDim, fontSize: 13))),
+                  ]),
+                ),
               if (top.isNotEmpty) ShelfView(shelf: Shelf(title: tr('top_songs'), songs: top, cards: const [])),
               for (final s in a.shelves) ShelfView(shelf: s),
             ],
@@ -243,16 +355,126 @@ class SongListPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final shown = visible(tracks);
     return DetailScaffold(
       child: ListView(
         padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 58, bottom: _bottomPad(context)),
         children: [
           LargeTitle(title),
           const SizedBox(height: 10),
-          PlayShuffle(tracks: tracks),
+          PlayShuffle(tracks: shown),
           const SizedBox(height: 10),
-          for (var i = 0; i < tracks.length; i++) SizedBox(height: 66, child: TrackTile(track: tracks[i], tracks: tracks, index: i)),
+          for (var i = 0; i < shown.length; i++) SizedBox(height: 66, child: TrackTile(track: shown[i], tracks: shown, index: i)),
         ],
+      ),
+    );
+  }
+}
+
+/// A round button with a label under it, under an album's title.
+class _CircleAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _CircleAction({required this.icon, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
+          child: Icon(icon, color: Brand.accentText, size: 22),
+        ),
+        if (label.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(color: Brand.textDim, fontSize: 11)),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Songs that load first (liked songs, history, uploads), then show as a song list.
+class LoadingSongsPage extends StatefulWidget {
+  final String title;
+  final Future<List<Track>> Function() load;
+
+  const LoadingSongsPage({super.key, required this.title, required this.load});
+
+  @override
+  State<LoadingSongsPage> createState() => _LoadingSongsPageState();
+}
+
+class _LoadingSongsPageState extends State<LoadingSongsPage> {
+  late Future<List<Track>> _future = widget.load();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Track>>(
+      future: _future,
+      builder: (context, snap) {
+        if (!snap.hasData) {
+          return DetailScaffold(child: Loading(error: snap.error, retry: () => setState(() => _future = widget.load())));
+        }
+        return SongListPage(title: widget.title, tracks: snap.data!);
+      },
+    );
+  }
+}
+
+/// Albums, playlists or artists that load first, in a grid of covers.
+class CardGridPage extends StatefulWidget {
+  final String title;
+  final Future<List<MusicCard>> Function() load;
+  final Widget? header;
+
+  const CardGridPage({super.key, required this.title, required this.load, this.header});
+
+  @override
+  State<CardGridPage> createState() => _CardGridPageState();
+}
+
+class _CardGridPageState extends State<CardGridPage> {
+  late Future<List<MusicCard>> _future = widget.load();
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.paddingOf(context);
+    return DetailScaffold(
+      child: FutureBuilder<List<MusicCard>>(
+        future: _future,
+        builder: (context, snap) {
+          final cards = snap.data ?? const <MusicCard>[];
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(padding: EdgeInsets.only(top: pad.top + 58), sliver: SliverToBoxAdapter(child: LargeTitle(widget.title))),
+              if (widget.header != null) SliverToBoxAdapter(child: widget.header!),
+              if (!snap.hasData) SliverToBoxAdapter(child: Loading(error: snap.error, retry: () => setState(() => _future = widget.load()))),
+              if (snap.hasData && cards.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(40),
+                    child: Text(tr('no_results'), textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim)),
+                  ),
+                ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, _bottomPad(context)),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 18, crossAxisSpacing: 16, childAspectRatio: 0.78),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, i) => LayoutBuilder(builder: (context, c) => CardTile(card: cards[i], width: c.maxWidth)),
+                    childCount: cards.length,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

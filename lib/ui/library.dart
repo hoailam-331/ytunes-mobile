@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../api/account.dart';
 import '../api/models.dart';
+import '../api/ytmusic.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'pages.dart';
+import 'settings_screen.dart';
 import 'widgets.dart';
 
 /// Library: Favorite Songs and Recently Played as rows, then recent covers in a grid.
@@ -17,20 +20,56 @@ class LibraryScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: ListenableBuilder(
-        listenable: Store.instance,
+        listenable: Listenable.merge([Store.instance, Account.instance]),
         builder: (context, _) {
           final s = Store.instance;
+          final signedIn = Account.instance.signedIn;
+          void go(Widget page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
           final recent = s.recent;
           return CustomScrollView(
             slivers: [
               SliverPadding(
                 padding: EdgeInsets.only(top: pad.top + 10),
-                sliver: SliverToBoxAdapter(child: LargeTitle(tr('library'))),
+                sliver: SliverToBoxAdapter(child: LargeTitle(tr('library'), trailing: const AccountButton())),
               ),
               SliverToBoxAdapter(
                 child: Column(
                   children: [
                     const SizedBox(height: 6),
+                    if (signedIn) ...[
+                      _Row(
+                        icon: Icons.queue_music_rounded,
+                        label: tr('playlists'),
+                        onTap: () => go(CardGridPage(
+                          title: tr('playlists'),
+                          load: YtMusic.instance.libraryPlaylists,
+                          header: Builder(
+                            builder: (context) => ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                              leading: const Icon(Icons.add_rounded, color: Brand.accentText),
+                              title: Text(tr('new_playlist'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                              onTap: () async {
+                                final name = await askText(context, tr('new_playlist'), action: 'create');
+                                if (name != null && context.mounted) await attempt(context, () => YtMusic.instance.createPlaylist(name), done: name);
+                              },
+                            ),
+                          ),
+                        )),
+                      ),
+                      _Row(icon: Icons.mic_external_on_rounded, label: tr('artists'), onTap: () => go(CardGridPage(title: tr('artists'), load: YtMusic.instance.libraryArtists))),
+                      _Row(icon: Icons.album_rounded, label: tr('albums'), onTap: () => go(CardGridPage(title: tr('albums'), load: YtMusic.instance.libraryAlbums))),
+                      _Row(icon: Icons.favorite_rounded, label: tr('liked_songs'), onTap: () => go(LoadingSongsPage(title: tr('liked_songs'), load: YtMusic.instance.likedSongs))),
+                      _Row(icon: Icons.history_rounded, label: tr('history'), onTap: () => go(LoadingSongsPage(title: tr('history'), load: YtMusic.instance.history))),
+                      _Row(icon: Icons.cloud_upload_rounded, label: tr('uploads'), onTap: () => go(LoadingSongsPage(title: tr('uploads'), load: YtMusic.instance.uploads))),
+                      SectionHeader(tr('on_this_phone')),
+                    ] else
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                        leading: const Icon(Icons.account_circle_rounded, color: Brand.accentText, size: 30),
+                        title: Text(tr('sign_in'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                        subtitle: Text(tr('sign_in_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                        onTap: () => openSettings(context),
+                      ),
                     _Row(
                       icon: Icons.star_rounded,
                       label: tr('favorites'),
@@ -46,7 +85,7 @@ class LibraryScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              if (recent.isEmpty && s.favorites.isEmpty)
+              if (!signedIn && recent.isEmpty && s.favorites.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(40, 80, 40, 0),
@@ -59,7 +98,7 @@ class LibraryScreen extends StatelessWidget {
                     ),
                   ),
                 )
-              else ...[
+              else if (recent.isNotEmpty) ...[
                 SliverToBoxAdapter(child: SectionHeader(tr('recently_added'))),
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(16, 0, 16, pad.bottom + 28),
@@ -94,7 +133,7 @@ class _Row extends StatelessWidget {
   final int count;
   final VoidCallback onTap;
 
-  const _Row({required this.icon, required this.label, required this.count, required this.onTap});
+  const _Row({required this.icon, required this.label, this.count = 0, required this.onTap});
 
   @override
   Widget build(BuildContext context) {

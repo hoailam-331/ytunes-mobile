@@ -1,0 +1,84 @@
+// The app's settings, kept on the phone: playback, sound and content choices, as the
+// desktop Ytunes has them in Settings › Playback and Settings › Content.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+class Settings extends ChangeNotifier {
+  Settings._();
+  static final Settings instance = Settings._();
+
+  /// Leave explicit songs out of lists, search, the queue and autoplay.
+  bool hideExplicit = false;
+
+  /// Playback speed, 0.5 to 2.
+  double speed = 1.0;
+
+  /// Transpose, in semitones (-6 to +6).
+  int semitones = 0;
+
+  /// Let the pitch follow the speed, like a record, instead of keeping it.
+  bool vinyl = false;
+
+  /// Skip silence (Android).
+  bool skipSilence = false;
+
+  /// Keep the screen on while music plays.
+  bool keepScreenOn = false;
+
+  /// Keep playing songs like the last one when the queue ends.
+  bool autoplay = true;
+
+  /// Add songs played here to the account's YouTube Music history.
+  bool history = true;
+
+  /// The language of titles and charts: empty follows the phone.
+  String contentLanguage = '';
+
+  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/settings.json');
+
+  Future<void> load() async {
+    try {
+      final f = await _file();
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map) return;
+      hideExplicit = j['hideExplicit'] == true;
+      speed = (j['speed'] is num ? (j['speed'] as num).toDouble() : 1.0).clamp(0.5, 2.0).toDouble();
+      semitones = (j['semitones'] is int ? j['semitones'] as int : 0).clamp(-6, 6).toInt();
+      vinyl = j['vinyl'] == true;
+      skipSilence = j['skipSilence'] == true;
+      keepScreenOn = j['keepScreenOn'] == true;
+      autoplay = j['autoplay'] != false;
+      history = j['history'] != false;
+      contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    try {
+      final f = await _file();
+      await f.writeAsString(jsonEncode({
+        'hideExplicit': hideExplicit,
+        'speed': speed,
+        'semitones': semitones,
+        'vinyl': vinyl,
+        'skipSilence': skipSilence,
+        'keepScreenOn': keepScreenOn,
+        'autoplay': autoplay,
+        'history': history,
+        'contentLanguage': contentLanguage,
+      }));
+    } catch (_) {}
+  }
+
+  /// Changes settings with [f], then saves and tells everyone.
+  void update(void Function(Settings s) f) {
+    f(this);
+    _save();
+    notifyListeners();
+  }
+}

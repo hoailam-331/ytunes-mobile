@@ -6,22 +6,106 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api/lyrics.dart';
 import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
+import 'settings.dart';
 import 'store.dart';
 
 class PlayerController extends ChangeNotifier {
   PlayerController._() {
     _sub = player.playerStateStream.listen((s) {
       if (s.processingState == ProcessingState.completed) {
-        next();
+        if (sleepAfterSong) {
+          sleepAfterSong = false;
+          player.pause();
+          player.seek(Duration.zero);
+        } else {
+          next();
+        }
       }
+      _wake(s.playing);
       notifyListeners();
     });
+    Settings.instance.addListener(applySettings);
   }
+
+  bool _awake = false;
+
+  void _wake(bool playing) {
+    final want = playing && Settings.instance.keepScreenOn;
+    if (want == _awake) return;
+    _awake = want;
+    try {
+      want ? WakelockPlus.enable() : WakelockPlus.disable();
+    } catch (_) {}
+  }
+
+  /// Applies speed, transpose and skip silence from Settings.
+  Future<void> applySettings() async {
+    final s = Settings.instance;
+    autoplay = s.autoplay;
+    final semis = s.semitones / 12.0;
+    final shift = semis == 0 ? 1.0 : _pow2(semis);
+    try {
+      await player.setSpeed(s.speed);
+    } catch (_) {}
+    try {
+      await player.setPitch(s.vinyl ? s.speed * shift : shift);
+    } catch (_) {}
+    try {
+      await player.setSkipSilenceEnabled(s.skipSilence);
+    } catch (_) {}
+    _wake(player.playing);
+    notifyListeners();
+  }
+
+  static double _pow2(double x) {
+    // 2^x for small x, without dart:math in the hot path.
+    var r = 1.0, term = 1.0;
+    const ln2 = 0.6931471805599453;
+    for (var n = 1; n < 12; n++) {
+      term *= x * ln2 / n;
+      r += term;
+    }
+    return r;
+  }
+
+  // ---------------------------------------------------------------- sleep timer
+
+  /// When the sleep timer stops the music, if it's set.
+  DateTime? sleepAt;
+
+  /// Stop at the end of the song playing.
+  bool sleepAfterSong = false;
+  Timer? _sleep;
+
+  void setSleepTimer(Duration? after) {
+    _sleep?.cancel();
+    sleepAfterSong = false;
+    sleepAt = null;
+    if (after != null) {
+      sleepAt = DateTime.now().add(after);
+      _sleep = Timer(after, () {
+        sleepAt = null;
+        player.pause();
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  void setSleepAfterSong() {
+    _sleep?.cancel();
+    sleepAt = null;
+    sleepAfterSong = true;
+    notifyListeners();
+  }
+
+  List<Track> _allowed(List<Track> tracks) => Settings.instance.hideExplicit ? tracks.where((t) => !t.explicit).toList() : tracks;
   static final PlayerController instance = PlayerController._();
 
   final AudioPlayer player = AudioPlayer();
@@ -44,8 +128,16 @@ class PlayerController extends ChangeNotifier {
   bool get hasPrevious => index > 0;
 
   /// Play [tracks] from [start], replacing the queue.
-  Future<void> playAll(List<Track> tracks, [int start = 0]) async {
-    if (tracks.isEmpty) return;
+  Future<void> playAll(List<Track> all, [int start = 0]) async {
+    if (all.isEmpty) return;
+    var tracks = all;
+    if (Settings.instance.hideExplicit) {
+      final first = all[start.clamp(0, all.length - 1).toInt()];
+      tracks = _allowed(all);
+      if (tracks.isEmpty) tracks = [first];
+      start = tracks.indexOf(first);
+      if (start < 0) start = 0;
+    }
     queue
       ..clear()
       ..addAll(tracks);
@@ -81,7 +173,7 @@ class PlayerController extends ChangeNotifier {
     try {
       final more = await YtMusic.instance.radio(last.id);
       final known = queue.map((t) => t.id).toSet();
-      queue.addAll(more.where((t) => !known.contains(t.id)));
+      queue.addAll(_allowed(more).where((t) => !known.contains(t.id)));
     } catch (_) {}
     if (index + 1 < queue.length) await _playAt(index + 1);
   }
@@ -132,15 +224,12 @@ class PlayerController extends ChangeNotifier {
     await playAll([t]);
     try {
       final more = await YtMusic.instance.radio(t.id);
-      queue.addAll(more.where((m) => m.id != t.id));
+      queue.addAll(_allowed(more).where((m) => m.id != t.id));
       notifyListeners();
     } catch (_) {}
   }
 
-  void setAutoplay(bool on) {
-    autoplay = on;
-    notifyListeners();
-  }
+  void setAutoplay(bool on) => Settings.instance.update((s) => s.autoplay = on);
 
   void removeAt(int i) {
     if (i == index || i < 0 || i >= queue.length) return;
@@ -159,6 +248,7 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
     final t = queue[i];
     Store.instance.played(t);
+    if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
     _fetchLyrics(t, load);
     try {
       await player.stop();
@@ -197,6 +287,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _sub.cancel();
+    _sleep?.cancel();
     player.dispose();
     super.dispose();
   }

@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'account.dart';
 import 'json.dart';
 import 'models.dart';
 
@@ -65,8 +66,9 @@ class YtMusic {
     return s.substring(from, j);
   }
 
-  /// POST [body] to `/youtubei/v1/<endpoint>`.
-  Future<Map<String, dynamic>> call(String endpoint, Map<String, dynamic> body) async {
+  /// POST [body] to `/youtubei/v1/<endpoint>`, as the signed-in account when there is
+  /// one and [auth] allows.
+  Future<Map<String, dynamic>> call(String endpoint, Map<String, dynamic> body, {bool auth = true}) async {
     await _configure();
     final payload = Map<String, dynamic>.from(body);
     payload['context'] = {
@@ -90,7 +92,12 @@ class YtMusic {
     req.headers.set('Referer', '$_origin/');
     req.headers.set('X-YouTube-Client-Name', '67');
     req.headers.set('X-YouTube-Client-Version', _version);
-    req.headers.set(HttpHeaders.cookieHeader, _consent);
+    final account = auth ? Account.instance.headers(_origin) : const <String, String>{};
+    if (account.isEmpty) {
+      req.headers.set(HttpHeaders.cookieHeader, _consent);
+    } else {
+      account.forEach(req.headers.set);
+    }
     if (visitorData.isNotEmpty) req.headers.set('X-Goog-Visitor-Id', visitorData);
     req.add(utf8.encode(jsonEncode(payload)));
     final resp = await req.close().timeout(const Duration(seconds: 15));
@@ -106,8 +113,55 @@ class YtMusic {
 
   // ---------------------------------------------------------------- pages
 
-  Future<List<Shelf>> home() async {
-    final v = await call('browse', {'browseId': 'FEmusic_home'});
+  Future<List<Shelf>> home() async => (await homeFeed()).shelves;
+
+  /// Home with its chips ("Relax", "Workout"), filtered by [params] when a chip is on.
+  Future<HomeFeed> homeFeed({String? params}) async {
+    final v = await call('browse', {'browseId': 'FEmusic_home', if (params != null) 'params': params});
+    final sec = at(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer']);
+    final chips = <Mood>[];
+    for (final c in list(sec, ['header', 'chipCloudRenderer', 'chips'])) {
+      final r = at(c, ['chipCloudChipRenderer']);
+      final title = text(at(r, ['text']));
+      final p = str(r, ['navigationEndpoint', 'browseEndpoint', 'params']);
+      if (title != null && p != null) chips.add(Mood(title: title, params: p));
+    }
+    return HomeFeed(chips: chips, shelves: parseShelves(list(sec, ['contents'])), more: _nextToken(sec));
+  }
+
+  /// More of Home's shelves, from [token].
+  Future<HomeFeed> homeMore(String token) async {
+    final v = await call('browse', {'continuation': token});
+    final sec = at(v, ['continuationContents', 'sectionListContinuation']);
+    return HomeFeed(shelves: parseShelves(list(sec, ['contents'])), more: _nextToken(sec));
+  }
+
+  static String? _nextToken(dynamic sec) => str(sec, ['continuations', 0, 'nextContinuationData', 'continuation']);
+
+  /// Moods & genres, in their groups.
+  Future<List<MoodGroup>> moods() async {
+    final v = await call('browse', {'browseId': 'FEmusic_moods_and_genres'});
+    final out = <MoodGroup>[];
+    for (final g in list(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents'])) {
+      final grid = at(g, ['gridRenderer']);
+      final title = text(at(grid, ['header', 'gridHeaderRenderer', 'title']));
+      if (title == null) continue;
+      final moods = <Mood>[];
+      for (final i in list(grid, ['items'])) {
+        final b = at(i, ['musicNavigationButtonRenderer']);
+        final name = text(at(b, ['buttonText']));
+        final p = str(b, ['clickCommand', 'browseEndpoint', 'params']);
+        final color = at(b, ['solid', 'leftStripeColor']);
+        if (name != null && p != null) moods.add(Mood(title: name, params: p, color: color is int ? color : 0));
+      }
+      if (moods.isNotEmpty) out.add(MoodGroup(title: title, moods: moods));
+    }
+    return out;
+  }
+
+  /// A mood's or genre's page: its playlists and songs.
+  Future<List<Shelf>> mood(String params) async {
+    final v = await call('browse', {'browseId': 'FEmusic_moods_and_genres_category', 'params': params});
     final sec = at(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer']);
     return parseShelves(list(sec, ['contents']));
   }
@@ -172,14 +226,68 @@ class YtMusic {
           thumb: t.thumb ?? cover,
           artistId: t.artistId ?? albumArtistId,
           albumId: albumBrowseId,
+          explicit: t.explicit,
         ));
       }
     }
-    return Collection(title: title, subtitle: subtitle, thumb: cover, tracks: tracks);
+    final listId = findKey(v, 'audioPlaylistId') ?? _findOlak(v);
+    return Collection(title: title, subtitle: subtitle, thumb: cover, tracks: tracks, playlistId: listId is String ? listId : null);
   }
 
-  /// A playlist's songs, as the player's queue lists them.
+  /// A playlist's page, every song of it, as music.youtube.com opens it; mixes, which
+  /// have no page, as the player's queue lists them.
   Future<Collection> playlist(String playlistId, {String title = '', String? cover}) async {
+    if (!playlistId.startsWith('RD')) {
+      try {
+        final c = await _playlistPage(playlistId);
+        if (c.tracks.isNotEmpty || c.editable) return c;
+      } catch (_) {}
+    }
+    return _playlistPanel(playlistId, title: title, cover: cover);
+  }
+
+  Future<Collection> _playlistPage(String playlistId) async {
+    final v = await call('browse', {'browseId': 'VL$playlistId'});
+    final two = at(v, ['contents', 'twoColumnBrowseResultsRenderer']);
+    final first = at(two, ['tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents', 0]);
+    final editable = at(first, ['musicEditablePlaylistDetailHeaderRenderer']) != null;
+    final h = _header(two);
+    final title = text(at(h, ['title'])) ?? '';
+    final subtitle = [text(at(h, ['straplineTextOne'])), text(at(h, ['subtitle'])), text(at(h, ['secondSubtitle']))]
+        .whereType<String>()
+        .where((s) => s.isNotEmpty)
+        .join(' • ');
+    final description = text(at(h, ['description', 'musicDescriptionShelfRenderer', 'description'])) ?? '';
+    final cover = thumb(at(h, ['thumbnail', 'musicThumbnailRenderer']), size: 544);
+    final shelf = at(two, ['secondaryContents', 'sectionListRenderer', 'contents', 0, 'musicPlaylistShelfRenderer']);
+    final tracks = <Track>[];
+    var items = list(shelf, ['contents']);
+    for (var page = 0; page < 60; page++) {
+      String? token;
+      for (final i in items) {
+        final t = listItem(at(i, ['musicResponsiveListItemRenderer']));
+        if (t != null) tracks.add(t);
+        token ??= str(i, ['continuationItemRenderer', 'continuationEndpoint', 'continuationCommand', 'token']);
+      }
+      token ??= str(shelf, ['continuations', 0, 'nextContinuationData', 'continuation']);
+      if (token == null) break;
+      final more = await call('browse', {'continuation': token});
+      items = list(more, ['onResponseReceivedActions', 0, 'appendContinuationItemsAction', 'continuationItems']);
+      if (items.isEmpty) items = list(more, ['continuationContents', 'musicPlaylistShelfContinuation', 'contents']);
+      if (items.isEmpty) break;
+    }
+    return Collection(
+      title: title,
+      subtitle: subtitle,
+      thumb: cover ?? (tracks.isNotEmpty ? tracks.first.thumb : null),
+      tracks: tracks,
+      playlistId: playlistId,
+      editable: editable,
+      description: description,
+    );
+  }
+
+  Future<Collection> _playlistPanel(String playlistId, {String title = '', String? cover}) async {
     final v = await call('next', {
       'playlistId': playlistId,
       'enablePersistentPlaylistPanel': true,
@@ -188,7 +296,7 @@ class YtMusic {
     final panel = _panel(v);
     final tracks = _panelTracks(panel);
     final name = title.isNotEmpty ? title : (text(at(panel, ['title'])) ?? str(panel, ['title']) ?? 'Playlist');
-    return Collection(title: name, subtitle: '${tracks.length} songs', thumb: cover ?? (tracks.isNotEmpty ? tracks.first.thumb : null), tracks: tracks);
+    return Collection(title: name, subtitle: '', thumb: cover ?? (tracks.isNotEmpty ? tracks.first.thumb : null), tracks: tracks, playlistId: playlistId);
   }
 
   /// Songs like [videoId], for autoplay after the queue ends.
@@ -219,7 +327,198 @@ class YtMusic {
         top = list(shelf, ['contents']).map((i) => listItem(at(i, ['musicResponsiveListItemRenderer']))).whereType<Track>().toList();
       }
     }
-    return ArtistPage(name: name, thumb: pic, top: top, shelves: parseShelves(sections));
+    final sub = at(h, ['subscriptionButton', 'subscribeButtonRenderer']);
+    return ArtistPage(
+      name: name,
+      thumb: pic,
+      top: top,
+      shelves: parseShelves(sections),
+      channelId: str(sub, ['channelId']),
+      subscribed: at(sub, ['subscribed']) == true,
+      subscribers: text(at(sub, ['subscriberCountText'])),
+    );
+  }
+
+  // ---------------------------------------------------------------- account
+
+  /// The signed-in account's name and photo.
+  Future<(String?, String?)> accountInfo() async {
+    final v = await call('account/account_menu', {});
+    final h = findKey(v, 'activeAccountHeaderRenderer');
+    final name = text(at(h, ['accountName']));
+    final photos = list(h, ['accountPhoto', 'thumbnails']);
+    final photo = photos.isEmpty ? null : str(photos.last, ['url']);
+    return (name, photo);
+  }
+
+  /// Saved playlists, albums: a library page opened with its fixed token, then every page.
+  Future<List<MusicCard>> _saved(String token) async {
+    var v = await call('browse', {'continuation': token});
+    final out = <MusicCard>[];
+    var sections = list(v, ['continuationContents', 'sectionListContinuation', 'contents']);
+    dynamic grid;
+    for (final sct in sections) {
+      grid ??= at(sct, ['gridRenderer']);
+    }
+    var items = list(grid, ['items']);
+    String? next = str(grid, ['continuations', 0, 'nextContinuationData', 'continuation']);
+    for (var page = 0; page < 40; page++) {
+      for (final i in items) {
+        final c = twoRow(at(i, ['musicTwoRowItemRenderer']));
+        if (c != null) out.add(c);
+        next ??= str(i, ['continuationItemRenderer', 'continuationEndpoint', 'continuationCommand', 'token']);
+      }
+      if (next == null) break;
+      v = await call('browse', {'continuation': next});
+      next = null;
+      final g = at(v, ['continuationContents', 'gridContinuation']);
+      items = list(g, ['items']);
+      next = str(g, ['continuations', 0, 'nextContinuationData', 'continuation']);
+      if (items.isEmpty) {
+        items = list(v, ['onResponseReceivedActions', 0, 'appendContinuationItemsAction', 'continuationItems']);
+      }
+      if (items.isEmpty) break;
+    }
+    return out;
+  }
+
+  /// The library's playlists; the first is "New playlist", which isn't one.
+  Future<List<MusicCard>> libraryPlaylists() async =>
+      (await _saved('4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D')).where((c) => c.kind == CardKind.playlist).toList();
+
+  Future<List<MusicCard>> libraryAlbums() => _saved('4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D');
+
+  Future<List<MusicCard>> libraryArtists() async {
+    final v = await call('browse', {'browseId': 'FEmusic_library_corpus_artists'});
+    final out = <MusicCard>[];
+    for (final sct in list(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents'])) {
+      for (final i in list(sct, ['musicShelfRenderer', 'contents'])) {
+        final c = listCard(at(i, ['musicResponsiveListItemRenderer']), keepFirst: true);
+        if (c != null) out.add(c);
+      }
+    }
+    return out;
+  }
+
+  Future<List<Track>> likedSongs() async {
+    final c = await _playlistPage('LM');
+    Account.instance.setLiked(c.tracks.map((t) => t.id));
+    return c.tracks;
+  }
+
+  Future<List<Track>> history() async {
+    final v = await call('browse', {'browseId': 'FEmusic_history', 'params': 'oggECgIIAQ%3D%3D'});
+    final out = <Track>[];
+    for (final sct in list(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents'])) {
+      for (final i in list(sct, ['musicShelfRenderer', 'contents'])) {
+        final t = listItem(at(i, ['musicResponsiveListItemRenderer']));
+        if (t != null) out.add(t);
+      }
+    }
+    return out;
+  }
+
+  Future<List<Track>> uploads() async {
+    final v = await call('browse', {'browseId': 'FEmusic_library_privately_owned_tracks'});
+    final out = <Track>[];
+    for (final sct in list(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents'])) {
+      for (final i in list(sct, ['musicShelfRenderer', 'contents'])) {
+        final t = listItem(at(i, ['musicResponsiveListItemRenderer']));
+        if (t != null) out.add(t);
+      }
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- changes
+
+  Future<void> _write(String endpoint, Map<String, dynamic> body) async {
+    if (!Account.instance.signedIn) throw StateError('sign in first');
+    await call(endpoint, body);
+  }
+
+  Future<void> like(String videoId, bool on) async {
+    await _write(on ? 'like/like' : 'like/removelike', {'target': {'videoId': videoId}});
+    Account.instance.markLiked(videoId, on);
+  }
+
+  Future<void> dislike(String videoId) async {
+    await _write('like/dislike', {'target': {'videoId': videoId}});
+    Account.instance.markLiked(videoId, false);
+  }
+
+  /// Saves an album or playlist to the library, or takes it out.
+  Future<void> saveToLibrary(String playlistId, bool on) =>
+      _write(on ? 'like/like' : 'like/removelike', {'target': {'playlistId': playlistId}});
+
+  Future<void> subscribe(String channelId, bool on) =>
+      _write(on ? 'subscription/subscribe' : 'subscription/unsubscribe', {'channelIds': [channelId]});
+
+  /// A new private playlist, with [videoIds] in it; its id.
+  Future<String> createPlaylist(String title, {List<String> videoIds = const [], String privacy = 'PRIVATE'}) async {
+    if (!Account.instance.signedIn) throw StateError('sign in first');
+    final v = await call('playlist/create', {'title': title, 'description': '', 'privacyStatus': privacy, if (videoIds.isNotEmpty) 'videoIds': videoIds});
+    final id = str(v, ['playlistId']);
+    if (id == null) throw StateError('YouTube Music did not create the playlist');
+    return id;
+  }
+
+  Future<void> addToPlaylist(String playlistId, List<String> videoIds) async {
+    if (!Account.instance.signedIn) throw StateError('sign in first');
+    final v = await call('browse/edit_playlist', {
+      'playlistId': playlistId,
+      'actions': [for (final id in videoIds) {'action': 'ACTION_ADD_VIDEO', 'addedVideoId': id, 'dedupeOption': 'DEDUPE_OPTION_SKIP'}],
+    });
+    final status = str(v, ['status']);
+    if (status != null && !status.contains('SUCCEEDED')) throw StateError('YouTube Music rejected the change');
+  }
+
+  Future<void> removeFromPlaylist(String playlistId, Track t) => _write('browse/edit_playlist', {
+        'playlistId': playlistId,
+        'actions': [
+          {'action': 'ACTION_REMOVE_VIDEO', 'removedVideoId': t.id, if (t.setVideoId != null) 'setVideoId': t.setVideoId},
+        ],
+      });
+
+  /// Moves [t] to just before [before] (null: to the end).
+  Future<void> moveInPlaylist(String playlistId, Track t, Track? before) => _write('browse/edit_playlist', {
+        'playlistId': playlistId,
+        'actions': [
+          {'action': 'ACTION_MOVE_VIDEO_BEFORE', 'setVideoId': t.setVideoId, if (before?.setVideoId != null) 'movedSetVideoIdSuccessor': before!.setVideoId},
+        ],
+      });
+
+  Future<void> editPlaylist(String playlistId, {String? title, String? description, String? privacy}) => _write('browse/edit_playlist', {
+        'playlistId': playlistId,
+        'actions': [
+          if (title != null) {'action': 'ACTION_SET_PLAYLIST_NAME', 'playlistName': title},
+          if (description != null) {'action': 'ACTION_SET_PLAYLIST_DESCRIPTION', 'playlistDescription': description},
+          if (privacy != null) {'action': 'ACTION_SET_PLAYLIST_PRIVACY', 'playlistPrivacy': privacy},
+        ],
+      });
+
+  Future<void> deletePlaylist(String playlistId) => _write('playlist/delete', {'playlistId': playlistId});
+
+  /// Tells YouTube the song was played, so it shows in the account's history.
+  Future<void> reportPlay(String videoId) async {
+    if (!Account.instance.signedIn) return;
+    try {
+      final v = await call('player', {'videoId': videoId});
+      final url = str(v, ['playbackTracking', 'videostatsPlaybackUrl', 'baseUrl']);
+      if (url == null) return;
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+      final now = DateTime.now().microsecondsSinceEpoch;
+      final cpn = List.generate(16, (i) => chars[(now >> (i * 3)) % 64]).join();
+      final u = Uri.parse(url);
+      final q = Map<String, String>.from(u.queryParameters)
+        ..['ver'] = '2'
+        ..['c'] = 'WEB_REMIX'
+        ..['cpn'] = cpn;
+      final req = await _http.getUrl(u.replace(queryParameters: q));
+      req.headers.set(HttpHeaders.userAgentHeader, webUserAgent);
+      Account.instance.headers(_origin).forEach(req.headers.set);
+      await (await req.close()).drain<void>();
+    } catch (_) {}
   }
 
   static dynamic _header(dynamic two) {
@@ -259,6 +558,13 @@ List<dynamic> searchRows(dynamic v) {
 List<Shelf> parseShelves(List<dynamic> contents) {
   final out = <Shelf>[];
   for (final s in contents) {
+    final grid = at(s, ['gridRenderer']);
+    if (grid != null) {
+      final title = text(at(grid, ['header', 'gridHeaderRenderer', 'title'])) ?? '';
+      final cards = list(grid, ['items']).map((i) => twoRow(at(i, ['musicTwoRowItemRenderer']))).whereType<MusicCard>().toList();
+      if (cards.isNotEmpty) out.add(Shelf(title: title, cards: cards));
+      continue;
+    }
     final r = at(s, ['musicCarouselShelfRenderer']);
     if (r == null) continue;
     final title = text(at(r, ['header', 'musicCarouselShelfBasicHeaderRenderer', 'title']));
@@ -349,11 +655,42 @@ Track? listItem(dynamic r) {
     thumb: thumb(at(r, ['thumbnail', 'musicThumbnailRenderer']), size: 226),
     artistId: artistId,
     albumId: albumId,
+    explicit: _explicit(at(r, ['badges'])),
+    setVideoId: str(r, ['playlistItemData', 'playlistSetVideoId']),
   );
 }
 
+bool _explicit(dynamic badges) {
+  for (final b in badges is List ? badges : const []) {
+    if (str(b, ['musicInlineBadgeRenderer', 'icon', 'iconType']) == 'MUSIC_EXPLICIT_BADGE') return true;
+  }
+  return false;
+}
+
+/// The first value under [key] anywhere in [v].
+dynamic findKey(dynamic v, String key) {
+  if (v is Map) {
+    if (v.containsKey(key)) return v[key];
+    for (final x in v.values) {
+      final r = findKey(x, key);
+      if (r != null) return r;
+    }
+  } else if (v is List) {
+    for (final x in v) {
+      final r = findKey(x, key);
+      if (r != null) return r;
+    }
+  }
+  return null;
+}
+
+String? _findOlak(dynamic v) {
+  final m = RegExp(r'"(OLAK5uy_[A-Za-z0-9_-]+)"').firstMatch(jsonEncode(v));
+  return m?.group(1);
+}
+
 /// A row that opens a page: an album, artist or playlist in search results.
-MusicCard? listCard(dynamic r) {
+MusicCard? listCard(dynamic r, {bool keepFirst = false}) {
   if (r == null) return null;
   final target = _target(at(r, ['navigationEndpoint']));
   if (target == null) return null;
@@ -363,7 +700,7 @@ MusicCard? listCard(dynamic r) {
   if (title == null) return null;
   final parts = (text(col(1)) ?? '').split(' • ').where((p) => p.trim().isNotEmpty).toList();
   // Search rows lead with the kind ("Album", "Artist"), which the card already shows.
-  if (parts.length >= 2) parts.removeAt(0);
+  if (parts.length >= 2 && !keepFirst) parts.removeAt(0);
   return MusicCard(
     title: title,
     subtitle: parts.join(' • '),
@@ -448,5 +785,6 @@ Track? panelItem(dynamic r) {
     thumb: thumb(r, size: 544),
     artistId: artistId,
     albumId: albumId,
+    explicit: _explicit(at(r, ['badges'])),
   );
 }

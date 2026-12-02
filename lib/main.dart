@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
+import 'api/account.dart';
 import 'api/ytmusic.dart';
+import 'player.dart';
+import 'settings.dart';
 import 'store.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'ui/login.dart';
 import 'ui/shell.dart';
 import 'ui/splash.dart';
 
@@ -22,12 +26,16 @@ Future<void> main() async {
     androidNotificationOngoing: true,
   );
   await Store.instance.load();
+  await Settings.instance.load();
+  await Account.instance.load();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
     systemNavigationBarColor: Colors.transparent,
   ));
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  PlayerController.instance.applySettings();
+  if (Account.instance.signedIn) afterSignIn();
   runApp(const YtunesApp());
 }
 

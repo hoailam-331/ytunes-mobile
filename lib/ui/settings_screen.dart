@@ -1,0 +1,209 @@
+import 'package:flutter/material.dart';
+
+import '../api/account.dart';
+import '../settings.dart';
+import '../strings.dart';
+import '../theme.dart';
+import 'login.dart';
+import 'widgets.dart';
+
+const appVersion = '0.3.0';
+
+/// The round account picture at the top right of Home, New and Library; opens Settings.
+class AccountButton extends StatelessWidget {
+  const AccountButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Account.instance,
+      builder: (context, _) {
+        final a = Account.instance;
+        return GestureDetector(
+          onTap: () => openSettings(context),
+          child: a.photo != null
+              ? Artwork(url: a.photo, size: 36, round: true)
+              : Container(
+                  width: 36,
+                  height: 36,
+                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
+                  child: Icon(a.signedIn ? Icons.person_rounded : Icons.person_outline_rounded, size: 22, color: Brand.accentText),
+                ),
+        );
+      },
+    );
+  }
+}
+
+void openSettings(BuildContext context) {
+  Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const SettingsScreen()));
+}
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B0913),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B0913),
+        title: Text(tr('settings'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        centerTitle: true,
+        leading: const SizedBox(),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK', style: TextStyle(color: Brand.accentText, fontSize: 17, fontWeight: FontWeight.w600))),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([Settings.instance, Account.instance]),
+        builder: (context, _) {
+          final s = Settings.instance;
+          final a = Account.instance;
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 40),
+            children: [
+              _Group(title: tr('account'), children: [
+                if (a.signedIn) ...[
+                  ListTile(
+                    leading: a.photo != null ? Artwork(url: a.photo, size: 44, round: true) : const Icon(Icons.account_circle_rounded, size: 44),
+                    title: Text(a.name ?? tr('signed_in'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(tr('signed_in'), style: const TextStyle(color: Brand.textDim)),
+                  ),
+                  _Action(label: tr('sign_out'), color: const Color(0xFFFF6B6B), onTap: a.signOut),
+                ] else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(tr('sign_in_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                  ),
+                  _Action(label: tr('sign_in'), onTap: () => openLogin(context)),
+                  _Action(label: tr('sign_in_cookie'), onTap: () => openCookieSignIn(context)),
+                ],
+              ]),
+              _Group(title: tr('playback'), children: [
+                _Switch(label: tr('autoplay'), detail: tr('autoplay_desc'), value: s.autoplay, onChanged: (v) => s.update((s) => s.autoplay = v)),
+                _Slider(
+                  label: tr('speed'),
+                  value: s.speed,
+                  min: 0.5,
+                  max: 2.0,
+                  divisions: 30,
+                  show: '${s.speed.toStringAsFixed(2)}×',
+                  onChanged: (v) => s.update((s) => s.speed = (v * 20).round() / 20),
+                ),
+                _Slider(
+                  label: tr('transpose'),
+                  value: s.semitones.toDouble(),
+                  min: -6,
+                  max: 6,
+                  divisions: 12,
+                  show: s.semitones > 0 ? '+${s.semitones}' : '${s.semitones}',
+                  onChanged: (v) => s.update((s) => s.semitones = v.round()),
+                ),
+                _Switch(label: tr('vinyl'), detail: tr('vinyl_desc'), value: s.vinyl, onChanged: (v) => s.update((s) => s.vinyl = v)),
+                _Switch(label: tr('skip_silence'), detail: tr('skip_silence_desc'), value: s.skipSilence, onChanged: (v) => s.update((s) => s.skipSilence = v)),
+                _Switch(label: tr('keep_screen_on'), value: s.keepScreenOn, onChanged: (v) => s.update((s) => s.keepScreenOn = v)),
+              ]),
+              _Group(title: tr('content'), children: [
+                _Switch(label: tr('hide_explicit'), detail: tr('hide_explicit_desc'), value: s.hideExplicit, onChanged: (v) => s.update((s) => s.hideExplicit = v)),
+                _Switch(label: tr('report_history'), detail: tr('report_history_desc'), value: s.history, onChanged: (v) => s.update((s) => s.history = v)),
+              ]),
+              _Group(title: tr('about'), children: [
+                ListTile(title: Text(tr('version')), trailing: const Text(appVersion, style: TextStyle(color: Brand.textDim))),
+                ListTile(title: Text(tr('source_code')), subtitle: const Text('github.com/hoailam-331/ytunes-mobile', style: TextStyle(color: Brand.textDim))),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                  child: Text(tr('about_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
+              ]),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Group extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+
+  const _Group({required this.title, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 16, bottom: 6),
+            child: Text(title.toUpperCase(), style: const TextStyle(color: Brand.textDim, fontSize: 12.5, letterSpacing: 0.4)),
+          ),
+          Container(
+            decoration: BoxDecoration(color: const Color(0xFF1A1726), borderRadius: BorderRadius.circular(12)),
+            clipBehavior: Clip.antiAlias,
+            child: Material(type: MaterialType.transparency, child: Column(children: children)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Action extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  final Color color;
+
+  const _Action({required this.label, required this.onTap, this.color = Brand.accentText});
+
+  @override
+  Widget build(BuildContext context) => ListTile(title: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w500)), onTap: onTap);
+}
+
+class _Switch extends StatelessWidget {
+  final String label;
+  final String? detail;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _Switch({required this.label, this.detail, required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile.adaptive(
+      title: Text(label),
+      subtitle: detail == null ? null : Text(detail!, style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+      value: value,
+      activeTrackColor: Brand.violet,
+      onChanged: onChanged,
+    );
+  }
+}
+
+class _Slider extends StatelessWidget {
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final String show;
+  final ValueChanged<double> onChanged;
+
+  const _Slider({required this.label, required this.value, required this.min, required this.max, required this.divisions, required this.show, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+      child: Column(
+        children: [
+          Row(children: [Expanded(child: Text(label, style: const TextStyle(fontSize: 16))), Text(show, style: const TextStyle(color: Brand.textDim))]),
+          Slider(value: value.clamp(min, max).toDouble(), min: min, max: max, divisions: divisions, activeColor: Brand.violet, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+}

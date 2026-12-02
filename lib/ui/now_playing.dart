@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../api/account.dart';
 import '../api/models.dart';
 import '../player.dart';
 import '../store.dart';
@@ -54,7 +55,7 @@ class _NowPlayingState extends State<NowPlaying> {
   Widget build(BuildContext context) {
     final p = PlayerController.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([p, Store.instance]),
+      listenable: Listenable.merge([p, Store.instance, Account.instance]),
       builder: (context, _) {
         final t = p.current;
         if (t == null) return const SizedBox.shrink();
@@ -179,7 +180,7 @@ class _TitleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fav = Store.instance.isFavorite(track.id);
+    final fav = isLoved(track);
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 8, 14, 0),
       child: Row(
@@ -194,15 +195,9 @@ class _TitleRow extends StatelessWidget {
               ],
             ),
           ),
-          _RoundButton(
-            icon: fav ? Icons.star_rounded : Icons.star_border_rounded,
-            onTap: () {
-              HapticFeedback.lightImpact();
-              Store.instance.toggleFavorite(track);
-            },
-          ),
+          _RoundButton(icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded, onTap: () => toggleLove(context, track)),
           const SizedBox(width: 10),
-          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track)),
+          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track, nowPlaying: true)),
         ],
       ),
     );
@@ -237,7 +232,7 @@ class _CompactHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fav = Store.instance.isFavorite(track.id);
+    final fav = isLoved(track);
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 16, 14, 4),
       child: Row(
@@ -256,9 +251,9 @@ class _CompactHeader extends StatelessWidget {
               ],
             ),
           ),
-          _RoundButton(icon: fav ? Icons.star_rounded : Icons.star_border_rounded, onTap: () => Store.instance.toggleFavorite(track)),
+          _RoundButton(icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded, onTap: () => toggleLove(context, track)),
           const SizedBox(width: 10),
-          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track)),
+          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track, nowPlaying: true)),
         ],
       ),
     );
@@ -468,6 +463,7 @@ class _BottomBar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           button(Icons.format_quote_rounded, panel == _Panel.lyrics, onLyrics),
+          button(Icons.bedtime_rounded, PlayerController.instance.sleepAt != null || PlayerController.instance.sleepAfterSong, () => showSleepTimer(context)),
           button(Icons.list_rounded, panel == _Panel.queue, onQueue),
         ],
       ),

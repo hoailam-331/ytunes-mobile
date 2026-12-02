@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../api/account.dart';
 import '../api/models.dart';
+import '../api/ytmusic.dart';
 import '../player.dart';
+import '../settings.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
@@ -76,63 +79,250 @@ void toast(BuildContext context, String text, {IconData icon = Icons.check_circl
   ));
 }
 
-/// The menu a song opens on a long press or its ellipsis: queue, favorite, go to.
-void showTrackMenu(BuildContext context, Track t) {
-  HapticFeedback.mediumImpact();
+/// The songs a list shows: without explicit ones when Settings hides them.
+List<Track> visible(List<Track> tracks) => Settings.instance.hideExplicit ? tracks.where((t) => !t.explicit).toList() : tracks;
+
+/// Loved: liked on YouTube Music when signed in, a favorite on the phone otherwise.
+bool isLoved(Track t) => Account.instance.signedIn ? Account.instance.liked.contains(t.id) : Store.instance.isFavorite(t.id);
+
+Future<void> toggleLove(BuildContext context, Track t) async {
+  HapticFeedback.lightImpact();
+  final on = !isLoved(t);
+  if (on != Store.instance.isFavorite(t.id)) Store.instance.toggleFavorite(t);
+  if (!Account.instance.signedIn) return;
+  try {
+    await YtMusic.instance.like(t.id, on);
+  } catch (e) {
+    if (context.mounted) toast(context, tr('failed'), icon: Icons.error_outline_rounded);
+  }
+}
+
+/// Runs a change on YouTube Music with a toast for how it went.
+Future<bool> attempt(BuildContext context, Future<void> Function() f, {String? done}) async {
+  if (!Account.instance.signedIn) {
+    toast(context, tr('sign_in_first'), icon: Icons.person_outline_rounded);
+    return false;
+  }
+  try {
+    await f();
+    if (done != null && context.mounted) toast(context, done);
+    return true;
+  } catch (e) {
+    if (context.mounted) toast(context, tr('failed'), icon: Icons.error_outline_rounded);
+    return false;
+  }
+}
+
+/// Asks for a name; null when cancelled.
+Future<String?> askText(BuildContext context, String title, {String initial = '', String action = 'save'}) {
+  final input = TextEditingController(text: initial);
+  return showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      backgroundColor: const Color(0xFF1C1830),
+      title: Text(title),
+      content: TextField(controller: input, autofocus: true, decoration: InputDecoration(hintText: tr('playlist_name'))),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(d).pop(), child: Text(tr('cancel'))),
+        FilledButton(
+          onPressed: () => Navigator.of(d).pop(input.text.trim().isEmpty ? null : input.text.trim()),
+          child: Text(tr(action)),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Add to a Playlist: the account's playlists, and New Playlist.
+Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
+  if (!Account.instance.signedIn) {
+    toast(context, tr('sign_in_first'), icon: Icons.person_outline_rounded);
+    return;
+  }
+  final ids = tracks.map((t) => t.id).toList();
+  final lists = YtMusic.instance.libraryPlaylists();
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1C1830),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheet) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.6,
+      maxChildSize: 0.92,
+      builder: (context, scroll) => FutureBuilder<List<MusicCard>>(
+        future: lists,
+        builder: (context, snap) {
+          final mine = (snap.data ?? const <MusicCard>[]).where((c) => c.id != 'LM' && c.id != 'SE').toList();
+          return ListView(
+            controller: scroll,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                child: Text(tr('add_to_playlist'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              ),
+              ListTile(
+                leading: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(color: Brand.fill, borderRadius: BorderRadius.circular(6)),
+                  child: const Icon(Icons.add_rounded, color: Brand.accentText),
+                ),
+                title: Text(tr('new_playlist'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                onTap: () async {
+                  final name = await askText(context, tr('new_playlist'), action: 'create');
+                  if (name == null || !context.mounted) return;
+                  Navigator.of(sheet).pop();
+                  await attempt(context, () => YtMusic.instance.createPlaylist(name, videoIds: ids), done: '${tr('added_to')} $name');
+                },
+              ),
+              if (!snap.hasData && !snap.hasError) const Loading(),
+              for (final c in mine)
+                ListTile(
+                  leading: Artwork(url: c.thumb, size: 48, radius: 6),
+                  title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(c.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    attempt(context, () => YtMusic.instance.addToPlaylist(c.id, ids), done: '${tr('added_to')} ${c.title}');
+                  },
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
+/// The sleep timer's choices.
+void showSleepTimer(BuildContext context) {
   final p = PlayerController.instance;
-  final fav = Store.instance.isFavorite(t.id);
   showModalBottomSheet(
     context: context,
     backgroundColor: const Color(0xFF1C1830),
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (sheet) {
-      Widget item(IconData icon, String label, VoidCallback onTap) => ListTile(
-            leading: Icon(icon, color: Colors.white),
+      Widget item(String label, VoidCallback onTap, {bool on = false}) => ListTile(
             title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            trailing: on ? const Icon(Icons.check_rounded, color: Brand.accentText) : null,
             onTap: () {
               Navigator.of(sheet).pop();
               onTap();
             },
           );
+      final at = p.sleepAt;
       return SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox(height: 10),
-            Container(width: 36, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3))),
-            ListTile(
-              leading: Artwork(url: t.thumb, size: 48, radius: 6),
-              title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+              child: Row(children: [
+                Text(tr('sleep_timer'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                if (at != null) Text('${tr('sleep_in')} ${formatDuration(at.difference(DateTime.now()))}', style: const TextStyle(color: Brand.textDim)),
+              ]),
             ),
-            const Divider(color: Brand.divider, height: 1),
-            item(Icons.playlist_play_rounded, tr('play_next'), () {
-              p.addNext(t);
-              toast(context, tr('added_next'));
-            }),
-            item(Icons.playlist_add_rounded, tr('play_last'), () {
-              p.addToQueue(t);
-              toast(context, tr('added_last'));
-            }),
-            item(fav ? Icons.star_rounded : Icons.star_border_rounded, tr(fav ? 'unfavorite' : 'favorite'), () {
-              Store.instance.toggleFavorite(t);
-              toast(context, tr(fav ? 'unfavorite' : 'favorite'), icon: fav ? Icons.star_border_rounded : Icons.star_rounded);
-            }),
-            item(Icons.radio_rounded, tr('start_station'), () => p.station(t)),
-            if (t.albumId != null)
-              item(Icons.album_rounded, tr('go_album'), () {
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => CollectionPage.album(MusicCard(title: t.album ?? '', subtitle: t.artists, kind: CardKind.album, id: t.albumId!, thumb: t.thumb))));
-              }),
-            if (t.artistId != null)
-              item(Icons.person_rounded, tr('go_artist'), () {
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(card: MusicCard(title: t.artists, subtitle: '', kind: CardKind.artist, id: t.artistId!))));
-              }),
+            item(tr('sleep_off'), () => p.setSleepTimer(null), on: at == null && !p.sleepAfterSong),
+            for (final m in const [5, 10, 15, 30, 45, 60, 90]) item('$m ${tr('minutes')}', () => p.setSleepTimer(Duration(minutes: m))),
+            item(tr('sleep_end'), p.setSleepAfterSong, on: p.sleepAfterSong),
             const SizedBox(height: 8),
           ],
         ),
       );
     },
   );
+}
+
+/// The menu a song opens on a long press or its ellipsis: queue, love, playlists, go to.
+/// In a playlist of the account's own, [playlistId] and [onRemoved] add Remove.
+void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallback? onRemoved, bool nowPlaying = false}) {
+  HapticFeedback.mediumImpact();
+  final p = PlayerController.instance;
+  final loved = isLoved(t);
+  final signedIn = Account.instance.signedIn;
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1C1830),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheet) {
+      Widget item(IconData icon, String label, VoidCallback onTap, {Color color = Colors.white}) => ListTile(
+            dense: true,
+            leading: Icon(icon, color: color),
+            title: Text(label, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5, color: color)),
+            onTap: () {
+              Navigator.of(sheet).pop();
+              onTap();
+            },
+          );
+      return SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(width: 36, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3))),
+              ListTile(
+                leading: Artwork(url: t.thumb, size: 48, radius: 6),
+                title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+              ),
+              const Divider(color: Brand.divider, height: 1),
+              if (!nowPlaying) ...[
+                item(Icons.playlist_play_rounded, tr('play_next'), () {
+                  p.addNext(t);
+                  toast(context, tr('added_next'));
+                }),
+                item(Icons.playlist_add_rounded, tr('play_last'), () {
+                  p.addToQueue(t);
+                  toast(context, tr('added_last'));
+                }),
+              ],
+              item(Icons.library_add_rounded, tr('add_to_playlist'), () => showAddToPlaylist(context, [t])),
+              item(loved ? Icons.favorite_rounded : Icons.favorite_border_rounded, tr(loved ? 'unlike' : 'like'), () => toggleLove(context, t)),
+              if (signedIn) item(Icons.thumb_down_alt_outlined, tr('dislike'), () => attempt(context, () => YtMusic.instance.dislike(t.id), done: tr('dislike'))),
+              item(Icons.radio_rounded, tr('start_station'), () => p.station(t)),
+              if (playlistId != null && onRemoved != null)
+                item(Icons.remove_circle_outline_rounded, tr('remove_from_playlist'), () async {
+                  if (await attempt(context, () => YtMusic.instance.removeFromPlaylist(playlistId, t), done: tr('removed'))) onRemoved();
+                }, color: const Color(0xFFFF6B6B)),
+              if (nowPlaying) item(Icons.bedtime_rounded, tr('sleep_timer'), () => showSleepTimer(context)),
+              if (t.albumId != null)
+                item(Icons.album_rounded, tr('go_album'), () {
+                  final nav = Navigator.of(context);
+                  if (nowPlaying) nav.pop();
+                  nav.push(MaterialPageRoute(builder: (_) => CollectionPage.album(MusicCard(title: t.album ?? '', subtitle: t.artists, kind: CardKind.album, id: t.albumId!, thumb: t.thumb))));
+                }),
+              if (t.artistId != null)
+                item(Icons.person_rounded, tr('go_artist'), () {
+                  final nav = Navigator.of(context);
+                  if (nowPlaying) nav.pop();
+                  nav.push(MaterialPageRoute(builder: (_) => ArtistScreen(card: MusicCard(title: t.artists, subtitle: '', kind: CardKind.artist, id: t.artistId!))));
+                }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// The little "E" for explicit songs.
+class ExplicitBadge extends StatelessWidget {
+  const ExplicitBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(right: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(color: Colors.white.withAlpha(70), borderRadius: BorderRadius.circular(3)),
+      child: const Text('E', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.black)),
+    );
+  }
 }
 
 /// A song in a list, as Apple Music lists them: cover (or number), title, artist and an
@@ -143,8 +333,10 @@ class TrackTile extends StatelessWidget {
   final int index;
   final bool showArt;
   final int? number;
+  final String? playlistId;
+  final VoidCallback? onRemoved;
 
-  const TrackTile({super.key, required this.track, required this.tracks, required this.index, this.showArt = true, this.number});
+  const TrackTile({super.key, required this.track, required this.tracks, required this.index, this.showArt = true, this.number, this.playlistId, this.onRemoved});
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +350,7 @@ class TrackTile extends StatelessWidget {
             HapticFeedback.selectionClick();
             p.playAll(tracks, index);
           },
-          onLongPress: () => showTrackMenu(context, track),
+          onLongPress: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved),
           child: Padding(
             padding: const EdgeInsets.only(left: 16),
             child: Row(
@@ -189,9 +381,12 @@ class TrackTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: playing ? Brand.accentText : Colors.white),
                               ),
-                              if (showArt || track.artists.isNotEmpty) ...[
+                              if (showArt || track.artists.isNotEmpty || track.explicit) ...[
                                 const SizedBox(height: 2),
-                                Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5)),
+                                Row(children: [
+                                  if (track.explicit) const ExplicitBadge(),
+                                  Expanded(child: Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5))),
+                                ]),
                               ],
                             ],
                           ),
@@ -201,7 +396,7 @@ class TrackTile extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70),
-                          onPressed: () => showTrackMenu(context, track),
+                          onPressed: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved),
                         ),
                       ],
                     ),
@@ -403,10 +598,11 @@ class ShelfView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
+    final songs = visible(shelf.songs);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionHeader(shelf.title, onTap: shelf.songs.isNotEmpty ? () => _openSongs(context) : null),
+        SectionHeader(shelf.title, onTap: songs.isNotEmpty ? () => _openSongs(context) : null),
         if (shelf.cards.isNotEmpty)
           SizedBox(
             height: feature ? 268 : 218,
@@ -418,17 +614,17 @@ class ShelfView extends StatelessWidget {
               itemBuilder: (_, i) => feature ? FeatureCard(card: shelf.cards[i]) : CardTile(card: shelf.cards[i]),
             ),
           ),
-        if (shelf.songs.isNotEmpty)
+        if (songs.isNotEmpty)
           SizedBox(
             height: 4 * 66,
             child: PageView.builder(
               controller: PageController(viewportFraction: (w - 40) / w),
               padEnds: false,
-              itemCount: (shelf.songs.length / 4).ceil(),
+              itemCount: (songs.length / 4).ceil(),
               itemBuilder: (_, page) => Column(
                 children: [
-                  for (var i = page * 4; i < page * 4 + 4 && i < shelf.songs.length; i++)
-                    SizedBox(height: 66, child: TrackTile(track: shelf.songs[i], tracks: shelf.songs, index: i)),
+                  for (var i = page * 4; i < page * 4 + 4 && i < songs.length; i++)
+                    SizedBox(height: 66, child: TrackTile(track: songs[i], tracks: songs, index: i)),
                 ],
               ),
             ),
