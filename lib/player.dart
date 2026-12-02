@@ -11,6 +11,7 @@ import 'api/lyrics.dart';
 import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
+import 'store.dart';
 
 class PlayerController extends ChangeNotifier {
   PlayerController._() {
@@ -111,6 +112,36 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Moves a song in the queue, as dragging it in Playing Next does.
+  void move(int from, int to) {
+    if (from == to || from < 0 || from >= queue.length || to < 0 || to > queue.length) return;
+    final t = queue.removeAt(from);
+    final dest = to > from ? to - 1 : to;
+    queue.insert(dest, t);
+    if (index == from) {
+      index = dest;
+    } else {
+      if (from < index && dest >= index) index--;
+      if (from > index && dest <= index) index++;
+    }
+    notifyListeners();
+  }
+
+  /// Starts a station: the song, then songs like it.
+  Future<void> station(Track t) async {
+    await playAll([t]);
+    try {
+      final more = await YtMusic.instance.radio(t.id);
+      queue.addAll(more.where((m) => m.id != t.id));
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void setAutoplay(bool on) {
+    autoplay = on;
+    notifyListeners();
+  }
+
   void removeAt(int i) {
     if (i == index || i < 0 || i >= queue.length) return;
     queue.removeAt(i);
@@ -127,6 +158,7 @@ class PlayerController extends ChangeNotifier {
     lyrics = const Lyrics();
     notifyListeners();
     final t = queue[i];
+    Store.instance.played(t);
     _fetchLyrics(t, load);
     try {
       await player.stop();

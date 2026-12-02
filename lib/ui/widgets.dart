@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../api/models.dart';
 import '../player.dart';
+import '../store.dart';
+import '../strings.dart';
 import '../theme.dart';
 import 'pages.dart';
 
@@ -22,9 +25,9 @@ class Artwork extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(r),
-        gradient: LinearGradient(colors: [Brand.violet.withAlpha(90), Brand.teal.withAlpha(70)]),
+        color: const Color(0xFF241F38),
       ),
-      child: Icon(Icons.music_note_rounded, color: Colors.white54, size: size * 0.4),
+      child: Icon(Icons.music_note_rounded, color: Colors.white24, size: size * 0.4),
     );
     if (url == null) return placeholder;
     return ClipRRect(
@@ -34,8 +37,11 @@ class Artwork extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         errorBuilder: (_, __, ___) => placeholder,
-        loadingBuilder: (_, child, progress) => progress == null ? child : placeholder,
+        frameBuilder: (_, child, frame, sync) => sync || frame != null
+            ? child
+            : AnimatedOpacity(opacity: 0, duration: const Duration(milliseconds: 200), child: child),
       ),
     );
   }
@@ -50,7 +56,87 @@ String formatDuration(Duration d) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
-/// A song in a list: tap plays the list from it; the menu adds it to the queue.
+void toast(BuildContext context, String text, {IconData icon = Icons.check_circle_rounded}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(SnackBar(
+    behavior: SnackBarBehavior.floating,
+    backgroundColor: const Color(0xFF2A2540),
+    margin: const EdgeInsets.fromLTRB(60, 0, 60, 150),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    duration: const Duration(milliseconds: 1400),
+    content: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, color: Brand.accentText, size: 20),
+        const SizedBox(width: 10),
+        Flexible(child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600))),
+      ],
+    ),
+  ));
+}
+
+/// The menu a song opens on a long press or its ellipsis: queue, favorite, go to.
+void showTrackMenu(BuildContext context, Track t) {
+  HapticFeedback.mediumImpact();
+  final p = PlayerController.instance;
+  final fav = Store.instance.isFavorite(t.id);
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: const Color(0xFF1C1830),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheet) {
+      Widget item(IconData icon, String label, VoidCallback onTap) => ListTile(
+            leading: Icon(icon, color: Colors.white),
+            title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            onTap: () {
+              Navigator.of(sheet).pop();
+              onTap();
+            },
+          );
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(width: 36, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3))),
+            ListTile(
+              leading: Artwork(url: t.thumb, size: 48, radius: 6),
+              title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+            ),
+            const Divider(color: Brand.divider, height: 1),
+            item(Icons.playlist_play_rounded, tr('play_next'), () {
+              p.addNext(t);
+              toast(context, tr('added_next'));
+            }),
+            item(Icons.playlist_add_rounded, tr('play_last'), () {
+              p.addToQueue(t);
+              toast(context, tr('added_last'));
+            }),
+            item(fav ? Icons.star_rounded : Icons.star_border_rounded, tr(fav ? 'unfavorite' : 'favorite'), () {
+              Store.instance.toggleFavorite(t);
+              toast(context, tr(fav ? 'unfavorite' : 'favorite'), icon: fav ? Icons.star_border_rounded : Icons.star_rounded);
+            }),
+            item(Icons.radio_rounded, tr('start_station'), () => p.station(t)),
+            if (t.albumId != null)
+              item(Icons.album_rounded, tr('go_album'), () {
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => CollectionPage.album(MusicCard(title: t.album ?? '', subtitle: t.artists, kind: CardKind.album, id: t.albumId!, thumb: t.thumb))));
+              }),
+            if (t.artistId != null)
+              item(Icons.person_rounded, tr('go_artist'), () {
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(card: MusicCard(title: t.artists, subtitle: '', kind: CardKind.artist, id: t.artistId!))));
+              }),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// A song in a list, as Apple Music lists them: cover (or number), title, artist and an
+/// ellipsis, a hairline between rows. Tap plays the list from here.
 class TrackTile extends StatelessWidget {
   final Track track;
   final List<Track> tracks;
@@ -67,41 +153,63 @@ class TrackTile extends StatelessWidget {
       listenable: p,
       builder: (context, _) {
         final playing = p.current?.id == track.id;
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          leading: showArt
-              ? Artwork(url: track.thumb, size: 50, radius: 8)
-              : SizedBox(
-                  width: 28,
-                  child: Center(
-                    child: Text('${number ?? index + 1}', style: const TextStyle(color: Brand.textDim, fontWeight: FontWeight.w600)),
+        return InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            p.playAll(tracks, index);
+          },
+          onLongPress: () => showTrackMenu(context, track),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16),
+            child: Row(
+              children: [
+                if (showArt)
+                  Artwork(url: track.thumb, size: 48, radius: 6)
+                else
+                  SizedBox(
+                    width: 26,
+                    child: playing
+                        ? const Icon(Icons.graphic_eq_rounded, color: Brand.accentText, size: 18)
+                        : Text('${number ?? index + 1}', style: const TextStyle(color: Brand.textDim, fontSize: 15)),
+                  ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: playing ? Brand.accentText : Colors.white),
+                              ),
+                              if (showArt || track.artists.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5)),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (!showArt && track.seconds != null)
+                          Text(formatDuration(Duration(seconds: track.seconds!)), style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70),
+                          onPressed: () => showTrackMenu(context, track),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-          title: Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontWeight: FontWeight.w600, color: playing ? Brand.violet : Colors.white),
+              ],
+            ),
           ),
-          subtitle: Text(
-            [track.subtitle, if (track.seconds != null) formatDuration(Duration(seconds: track.seconds!))].where((s) => s.isNotEmpty).join(' • '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Brand.textDim),
-          ),
-          trailing: PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded, color: Brand.textDim),
-            onSelected: (v) {
-              if (v == 'next') p.addNext(track);
-              if (v == 'queue') p.addToQueue(track);
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(v == 'next' ? 'Plays next' : 'Added to queue'), duration: const Duration(seconds: 1)));
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'next', child: Text('Play next')),
-              PopupMenuItem(value: 'queue', child: Text('Add to queue')),
-            ],
-          ),
-          onTap: () => p.playAll(tracks, index),
         );
       },
     );
@@ -122,27 +230,34 @@ void openCard(BuildContext context, MusicCard c) {
   }
 }
 
-/// A square (or round, for an artist) card in a carousel.
+/// A cover with its title under it, in a carousel; round for an artist.
 class CardTile extends StatelessWidget {
   final MusicCard card;
   final double width;
 
-  const CardTile({super.key, required this.card, this.width = 150});
+  const CardTile({super.key, required this.card, this.width = 160});
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () => openCard(context, card),
+      onLongPress: card.kind == CardKind.song ? () => showTrackMenu(context, card.asTrack()) : null,
       child: SizedBox(
         width: width,
         child: Column(
           crossAxisAlignment: card.round ? CrossAxisAlignment.center : CrossAxisAlignment.start,
           children: [
-            Artwork(url: card.thumb, size: width, radius: 14, round: card.round),
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(card.round ? width / 2 : 10),
+                boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 14, offset: Offset(0, 6))],
+              ),
+              child: Artwork(url: card.thumb, size: width, radius: 10, round: card.round),
+            ),
             const SizedBox(height: 8),
-            Text(card.title, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: card.round ? TextAlign.center : TextAlign.start, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: card.round ? TextAlign.center : TextAlign.start, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
             const SizedBox(height: 2),
-            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 12)),
+            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13)),
           ],
         ),
       ),
@@ -150,7 +265,62 @@ class CardTile extends StatelessWidget {
   }
 }
 
-/// A row of a list of cards, as in search results.
+/// A big card with the title over its cover, for a shelf's first place (Top Picks).
+class FeatureCard extends StatelessWidget {
+  final MusicCard card;
+
+  const FeatureCard({super.key, required this.card});
+
+  @override
+  Widget build(BuildContext context) {
+    const w = 260.0;
+    return GestureDetector(
+      onTap: () => openCard(context, card),
+      child: Container(
+        width: w,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18, offset: Offset(0, 8))],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Stack(
+            children: [
+              Artwork(url: card.thumb, size: w, radius: 0),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.45, 1],
+                      colors: [Colors.transparent, Colors.black.withAlpha(200)],
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(card.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, height: 1.15)),
+                    const SizedBox(height: 4),
+                    Text(card.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A row in a list of albums, artists or playlists.
 class CardRow extends StatelessWidget {
   final MusicCard card;
 
@@ -158,45 +328,182 @@ class CardRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-      leading: Artwork(url: card.thumb, size: 52, radius: 8, round: card.round),
-      title: Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
-      trailing: const Icon(Icons.chevron_right_rounded, color: Brand.textDim),
+    return InkWell(
       onTap: () => openCard(context, card),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16),
+        child: Row(
+          children: [
+            Artwork(url: card.thumb, size: 56, radius: 6, round: card.round),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                          if (card.subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(right: 12),
+                      child: Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-/// A shelf: a title over a carousel of cards, or a few songs.
-class ShelfView extends StatelessWidget {
-  final Shelf shelf;
+/// A shelf's title, bold with a chevron, as Apple Music heads its sections.
+class SectionHeader extends StatelessWidget {
+  final String title;
+  final VoidCallback? onTap;
 
-  const ShelfView({super.key, required this.shelf});
+  const SectionHeader(this.title, {super.key, this.onTap});
 
   @override
   Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 26, 16, 10),
+        child: Row(
+          children: [
+            Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.3))),
+            if (onTap != null) const Icon(Icons.chevron_right_rounded, color: Colors.white54, size: 26),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A shelf: a carousel of covers, or songs in a grid of four rows paged sideways.
+class ShelfView extends StatelessWidget {
+  final Shelf shelf;
+  final bool feature;
+
+  const ShelfView({super.key, required this.shelf, this.feature = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final w = MediaQuery.of(context).size.width;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
-          child: Text(shelf.title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
-        ),
+        SectionHeader(shelf.title, onTap: shelf.songs.isNotEmpty ? () => _openSongs(context) : null),
         if (shelf.cards.isNotEmpty)
           SizedBox(
-            height: 220,
+            height: feature ? 268 : 218,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: shelf.cards.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 14),
-              itemBuilder: (_, i) => CardTile(card: shelf.cards[i]),
+              separatorBuilder: (_, __) => SizedBox(width: feature ? 12 : 14),
+              itemBuilder: (_, i) => feature ? FeatureCard(card: shelf.cards[i]) : CardTile(card: shelf.cards[i]),
             ),
           ),
-        for (var i = 0; i < shelf.songs.length && i < 8; i++) TrackTile(track: shelf.songs[i], tracks: shelf.songs, index: i),
+        if (shelf.songs.isNotEmpty)
+          SizedBox(
+            height: 4 * 66,
+            child: PageView.builder(
+              controller: PageController(viewportFraction: (w - 40) / w),
+              padEnds: false,
+              itemCount: (shelf.songs.length / 4).ceil(),
+              itemBuilder: (_, page) => Column(
+                children: [
+                  for (var i = page * 4; i < page * 4 + 4 && i < shelf.songs.length; i++)
+                    SizedBox(height: 66, child: TrackTile(track: shelf.songs[i], tracks: shelf.songs, index: i)),
+                ],
+              ),
+            ),
+          ),
       ],
+    );
+  }
+
+  void _openSongs(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => SongListPage(title: shelf.title, tracks: shelf.songs),
+    ));
+  }
+}
+
+/// A big bold page title, as at the top of each Apple Music tab.
+class LargeTitle extends StatelessWidget {
+  final String text;
+  final Widget? trailing;
+
+  const LargeTitle(this.text, {super.key, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.6))),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// Play and Shuffle, side by side, as album pages have them.
+class PlayShuffle extends StatelessWidget {
+  final List<Track> tracks;
+
+  const PlayShuffle({super.key, required this.tracks});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(IconData icon, String label, VoidCallback? onTap) => Expanded(
+          child: Material(
+            color: Brand.fill,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, color: Brand.accentText, size: 22),
+                    const SizedBox(width: 6),
+                    Text(label, style: const TextStyle(color: Brand.accentText, fontSize: 16, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+    final empty = tracks.isEmpty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          button(Icons.play_arrow_rounded, tr('play'), empty ? null : () => PlayerController.instance.playAll(tracks)),
+          const SizedBox(width: 14),
+          button(Icons.shuffle_rounded, tr('shuffle'), empty ? null : () => PlayerController.instance.playAll(List.of(tracks)..shuffle())),
+        ],
+      ),
     );
   }
 }
@@ -211,7 +518,7 @@ class Loading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (error == null) {
-      return const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator(color: Brand.violet)));
+      return const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator(color: Brand.violet, strokeWidth: 2.5)));
     }
     return Center(
       child: Padding(
@@ -221,12 +528,12 @@ class Loading extends StatelessWidget {
           children: [
             const Icon(Icons.wifi_off_rounded, color: Brand.textDim, size: 40),
             const SizedBox(height: 12),
-            Text('Couldn\'t load this page', style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(tr('cant_load'), style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             Text('$error', textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 12)),
             if (retry != null) ...[
               const SizedBox(height: 14),
-              FilledButton(onPressed: retry, child: const Text('Try again')),
+              FilledButton(onPressed: retry, child: Text(tr('try_again'))),
             ],
           ],
         ),

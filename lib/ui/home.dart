@@ -2,80 +2,83 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../api/ytmusic.dart';
-import '../theme.dart';
+import '../store.dart';
+import '../strings.dart';
 import 'widgets.dart';
 
-class HomeScreen extends StatefulWidget {
+/// Home: a large title, what you played lately, then YouTube Music's shelves with the
+/// first carousel shown as big feature cards.
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  Widget build(BuildContext context) => FeedScreen(title: tr('home'), load: YtMusic.instance.home, withRecent: true);
 }
 
-class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMixin {
-  late Future<List<Shelf>> _future;
+/// A tab made of shelves: Home and New.
+class FeedScreen extends StatefulWidget {
+  final String title;
+  final Future<List<Shelf>> Function() load;
+  final bool withRecent;
+
+  const FeedScreen({super.key, required this.title, required this.load, this.withRecent = false});
 
   @override
-  bool get wantKeepAlive => true;
+  State<FeedScreen> createState() => _FeedScreenState();
+}
 
-  @override
-  void initState() {
-    super.initState();
-    _future = YtMusic.instance.home();
-  }
+class _FeedScreenState extends State<FeedScreen> {
+  late Future<List<Shelf>> _future = widget.load();
 
   Future<void> _refresh() async {
-    final f = YtMusic.instance.home();
+    final f = widget.load();
     setState(() {
       _future = f;
     });
-    await f;
+    await f.catchError((_) => <Shelf>[]);
   }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
-    return FutureBuilder<List<Shelf>>(
-      future: _future,
-      builder: (context, snap) {
-        return RefreshIndicator(
-          color: Brand.violet,
-          onRefresh: _refresh,
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(9),
-                          child: Image.asset('assets/logo.png', width: 34, height: 34),
+    final pad = MediaQuery.paddingOf(context);
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        edgeOffset: pad.top,
+        child: FutureBuilder<List<Shelf>>(
+          future: _future,
+          builder: (context, snap) {
+            final shelves = (snap.data ?? const <Shelf>[]).where((s) => !s.isEmpty).toList();
+            final featureAt = shelves.indexWhere((s) => s.cards.isNotEmpty);
+            return ListenableBuilder(
+              listenable: Store.instance,
+              builder: (context, _) {
+                final recent = widget.withRecent ? Store.instance.recent.take(12).toList() : const <Track>[];
+                return ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.only(top: pad.top + 10, bottom: pad.bottom + 28),
+                  children: [
+                    LargeTitle(widget.title),
+                    if (recent.isNotEmpty)
+                      ShelfView(
+                        shelf: Shelf(
+                          title: tr('listen_again'),
+                          cards: [
+                            for (final t in recent)
+                              MusicCard(title: t.title, subtitle: t.artists, thumb: t.art(320) ?? t.thumb, kind: CardKind.song, id: t.id),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        const Text('Ytunes', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (!snap.hasData)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Loading(error: snap.error, retry: () => _refresh()),
-                )
-              else
-                SliverList.builder(
-                  itemCount: snap.data!.length,
-                  itemBuilder: (_, i) => ShelfView(shelf: snap.data![i]),
-                ),
-              const SliverToBoxAdapter(child: SizedBox(height: 24)),
-            ],
-          ),
-        );
-      },
+                      ),
+                    if (!snap.hasData) Loading(error: snap.error, retry: _refresh),
+                    for (var i = 0; i < shelves.length; i++) ShelfView(shelf: shelves[i], feature: i == featureAt),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
     );
   }
 }

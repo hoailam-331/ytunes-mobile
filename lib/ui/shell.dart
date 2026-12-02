@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../strings.dart';
 import '../theme.dart';
+import 'browse.dart';
 import 'home.dart';
+import 'library.dart';
 import 'mini_player.dart';
 import 'search.dart';
 
-/// Home and Search behind a glass tab bar, with the mini player above it.
+/// Home, New and Library in a floating glass tab bar, Search in its own circle beside it,
+/// and the mini player floating above, as in Apple Music on iOS 26. Each tab keeps its
+/// own navigation, so an album opened from Home stays there when you switch away.
 class Shell extends StatefulWidget {
   const Shell({super.key});
 
@@ -14,52 +20,93 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  final _pages = PageController();
   int _tab = 0;
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
+  final _navs = List.generate(4, (_) => GlobalKey<NavigatorState>());
 
   void _go(int i) {
-    setState(() => _tab = i);
-    _pages.animateToPage(i, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic);
+    HapticFeedback.selectionClick();
+    if (i == _tab) {
+      _navs[i].currentState?.popUntil((r) => r.isFirst);
+    } else {
+      setState(() => _tab = i);
+    }
   }
+
+  Widget _nav(int i, Widget root) => Navigator(
+        key: _navs[i],
+        onGenerateRoute: (s) => MaterialPageRoute(builder: (_) => root, settings: s),
+      );
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody: true,
-      body: Aurora(
-        child: PageView(
-          controller: _pages,
-          onPageChanged: (i) => setState(() => _tab = i),
-          children: const [HomeScreen(), SearchScreen()],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final nav = _navs[_tab].currentState;
+        if (nav != null && nav.canPop()) {
+          nav.pop();
+        } else {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
+        extendBody: true,
+        body: Aurora(
+          child: IndexedStack(
+            index: _tab,
+            children: [
+              _nav(0, const HomeScreen()),
+              _nav(1, const BrowseScreen()),
+              _nav(2, const LibraryScreen()),
+              _nav(3, const SearchScreen()),
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const MiniPlayer(),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(40, 0, 40, 10),
-              child: Glass(
-                radius: BorderRadius.circular(28),
-                opacity: 0.12,
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MiniPlayer(padBottom: false),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                 child: Row(
                   children: [
-                    _TabButton(icon: Icons.home_rounded, label: 'Home', on: _tab == 0, onTap: () => _go(0)),
-                    _TabButton(icon: Icons.search_rounded, label: 'Search', on: _tab == 1, onTap: () => _go(1)),
+                    Expanded(
+                      child: Glass(
+                        radius: BorderRadius.circular(32),
+                        opacity: 0.14,
+                        blur: 30,
+                        child: Row(
+                          children: [
+                            _TabButton(icon: Icons.home_rounded, label: tr('home'), on: _tab == 0, onTap: () => _go(0)),
+                            _TabButton(icon: Icons.grid_view_rounded, label: tr('browse'), on: _tab == 1, onTap: () => _go(1)),
+                            _TabButton(icon: Icons.library_music_rounded, label: tr('library'), on: _tab == 2, onTap: () => _go(2)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      onTap: () => _go(3),
+                      child: Glass(
+                        radius: BorderRadius.circular(32),
+                        opacity: _tab == 3 ? 0.30 : 0.14,
+                        blur: 30,
+                        child: SizedBox(
+                          width: 62,
+                          height: 62,
+                          child: Icon(Icons.search_rounded, size: 28, color: _tab == 3 ? Brand.accentText : Colors.white),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -76,23 +123,24 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(28),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          margin: const EdgeInsets.all(6),
-          padding: const EdgeInsets.symmetric(vertical: 9),
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.all(5),
+          height: 52,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            color: on ? Brand.violet.withAlpha(70) : Colors.transparent,
+            borderRadius: BorderRadius.circular(26),
+            color: on ? Colors.white.withAlpha(34) : Colors.transparent,
           ),
-          child: Row(
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: on ? Colors.white : Brand.textDim, size: 22),
-              const SizedBox(width: 6),
-              Text(label, style: TextStyle(color: on ? Colors.white : Brand.textDim, fontWeight: FontWeight.w700)),
+              Icon(icon, color: on ? Brand.accentText : Colors.white, size: 24),
+              const SizedBox(height: 2),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: on ? Brand.accentText : Colors.white)),
             ],
           ),
         ),

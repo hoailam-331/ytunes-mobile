@@ -10,6 +10,9 @@ class Brand {
   static const background = Color(0xFF0D0B16);
   static const surface = Color(0xFF17142A);
   static const textDim = Color(0xFFB6AFC9);
+  static const accentText = Color(0xFFB39DFF);
+  static const fill = Color(0x1FFFFFFF);
+  static const divider = Color(0x1AFFFFFF);
 
   static const gradient = LinearGradient(
     begin: Alignment.topLeft,

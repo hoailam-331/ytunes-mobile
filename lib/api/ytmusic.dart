@@ -112,6 +112,26 @@ class YtMusic {
     return parseShelves(list(sec, ['contents']));
   }
 
+  /// New releases, charts and moods, as the Explore tab shows them.
+  Future<List<Shelf>> explore() async {
+    final v = await call('browse', {'browseId': 'FEmusic_explore'});
+    final sec = at(v, ['contents', 'singleColumnBrowseResultsRenderer', 'tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer']);
+    return parseShelves(list(sec, ['contents']));
+  }
+
+  /// Words to finish what's being typed in search.
+  Future<List<String>> suggestions(String input) async {
+    final v = await call('music/get_search_suggestions', {'input': input});
+    final out = <String>[];
+    for (final section in list(v, ['contents'])) {
+      for (final c in list(section, ['searchSuggestionsSectionRenderer', 'contents'])) {
+        final s = text(at(c, ['searchSuggestionRenderer', 'suggestion']));
+        if (s != null) out.add(s);
+      }
+    }
+    return out;
+  }
+
   Future<List<Track>> searchSongs(String query) async {
     final v = await call('search', {'query': query, 'params': SearchFilter.songs.params});
     return searchRows(v).map((r) => listItem(at(r, ['musicResponsiveListItemRenderer']))).whereType<Track>().toList();
@@ -123,8 +143,8 @@ class YtMusic {
   }
 
   /// An album's page (`MPREb…`).
-  Future<Collection> album(String browseId) async {
-    final v = await call('browse', {'browseId': browseId});
+  Future<Collection> album(String albumBrowseId) async {
+    final v = await call('browse', {'browseId': albumBrowseId});
     final two = at(v, ['contents', 'twoColumnBrowseResultsRenderer']);
     final h = _header(two);
     final title = text(at(h, ['title'])) ?? '';
@@ -134,6 +154,10 @@ class YtMusic {
     ].whereType<String>().where((s) => s.isNotEmpty).join(' • ');
     final cover = thumb(at(h, ['thumbnail', 'musicThumbnailRenderer']));
     final albumArtists = text(at(h, ['straplineTextOne'])) ?? '';
+    String? albumArtistId;
+    for (final run in runs(at(h, ['straplineTextOne']))) {
+      albumArtistId ??= browseId(run);
+    }
     final tracks = <Track>[];
     for (final s in list(two, ['secondaryContents', 'sectionListRenderer', 'contents'])) {
       for (final i in list(s, ['musicShelfRenderer', 'contents'])) {
@@ -146,6 +170,8 @@ class YtMusic {
           album: title,
           seconds: t.seconds,
           thumb: t.thumb ?? cover,
+          artistId: t.artistId ?? albumArtistId,
+          albumId: albumBrowseId,
         ));
       }
     }
@@ -177,8 +203,8 @@ class YtMusic {
     return _panelTracks(_panel(v));
   }
 
-  Future<ArtistPage> artist(String browseId) async {
-    final v = await call('browse', {'browseId': browseId});
+  Future<ArtistPage> artist(String artistBrowseId) async {
+    final v = await call('browse', {'browseId': artistBrowseId});
     dynamic h;
     for (final k in ['musicImmersiveHeaderRenderer', 'musicVisualHeaderRenderer']) {
       h ??= at(v, ['header', k]);
@@ -278,6 +304,8 @@ Track? listItem(dynamic r) {
   if (id == null) return null;
   final artists = <String>[];
   String? album;
+  String? artistId;
+  String? albumId;
   int? seconds;
   for (var c = 1; c < cols.length; c++) {
     final rs = runs(col(c));
@@ -291,10 +319,12 @@ Track? listItem(dynamic r) {
       }
       if (kind != null && _artistPages.contains(kind)) {
         if (!artists.contains(name)) artists.add(name);
+        artistId ??= browseId(rs[i]);
         continue;
       }
       if (kind == 'MUSIC_PAGE_TYPE_ALBUM') {
         album = name;
+        albumId = browseId(rs[i]);
         continue;
       }
       if (seconds == null && looksLikeDuration(name)) {
@@ -317,6 +347,8 @@ Track? listItem(dynamic r) {
     album: album,
     seconds: seconds,
     thumb: thumb(at(r, ['thumbnail', 'musicThumbnailRenderer']), size: 226),
+    artistId: artistId,
+    albumId: albumId,
   );
 }
 
@@ -388,11 +420,19 @@ Track? panelItem(dynamic r) {
   final byline = at(r, ['longBylineText']);
   final artists = <String>[];
   String? album;
+  String? artistId;
+  String? albumId;
   for (final run in runs(byline)) {
     final kind = pageType(run);
     final name = (str(run, ['text']) ?? '').trim();
-    if (kind != null && _artistPages.contains(kind)) artists.add(name);
-    if (kind == 'MUSIC_PAGE_TYPE_ALBUM') album = name;
+    if (kind != null && _artistPages.contains(kind)) {
+      artists.add(name);
+      artistId ??= browseId(run);
+    }
+    if (kind == 'MUSIC_PAGE_TYPE_ALBUM') {
+      album = name;
+      albumId = browseId(run);
+    }
   }
   if (artists.isEmpty) {
     final first = runs(byline).isNotEmpty ? str(runs(byline).first, ['text']) : null;
@@ -406,5 +446,7 @@ Track? panelItem(dynamic r) {
     album: album,
     seconds: length == null ? null : parseDuration(length),
     thumb: thumb(r, size: 544),
+    artistId: artistId,
+    albumId: albumId,
   );
 }

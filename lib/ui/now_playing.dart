@@ -1,20 +1,27 @@
-import 'dart:ui' as ui;
+// Now playing, as Apple Music lays it out: the cover over the song's flowing colours
+// (smaller while paused), title and artist with Favorite and More, a thin seek bar,
+// the transport, volume, and Lyrics and Playing Next at the bottom.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../api/models.dart';
 import '../player.dart';
-import '../theme.dart';
+import '../store.dart';
+import '../strings.dart';
+import 'backdrop.dart';
+import 'lyrics_view.dart';
 import 'widgets.dart';
 
-void openNowPlaying(BuildContext context) {
-  Navigator.of(context).push(
+void openNowPlaying(BuildContext context, {bool lyrics = false}) {
+  Navigator.of(context, rootNavigator: true).push(
     PageRouteBuilder(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 380),
-      reverseTransitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (_, __, ___) => const NowPlaying(),
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 420),
+      reverseTransitionDuration: const Duration(milliseconds: 320),
+      pageBuilder: (_, __, ___) => NowPlaying(startWithLyrics: lyrics),
       transitionsBuilder: (_, anim, __, child) {
         final curve = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
         return SlideTransition(position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(curve), child: child);
@@ -23,162 +30,140 @@ void openNowPlaying(BuildContext context) {
   );
 }
 
-/// The full player: cover, controls and synced lyrics over the song's own colours.
+enum _Panel { cover, lyrics, queue }
+
 class NowPlaying extends StatefulWidget {
-  const NowPlaying({super.key});
+  final bool startWithLyrics;
+
+  const NowPlaying({super.key, this.startWithLyrics = false});
 
   @override
   State<NowPlaying> createState() => _NowPlayingState();
 }
 
 class _NowPlayingState extends State<NowPlaying> {
-  bool _lyrics = false;
+  late _Panel _panel = widget.startWithLyrics ? _Panel.lyrics : _Panel.cover;
+  double _drag = 0;
+
+  void _toggle(_Panel p) {
+    HapticFeedback.selectionClick();
+    setState(() => _panel = _panel == p ? _Panel.cover : p);
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = PlayerController.instance;
     return ListenableBuilder(
-      listenable: p,
+      listenable: Listenable.merge([p, Store.instance]),
       builder: (context, _) {
         final t = p.current;
-        if (t == null) {
-          return const Scaffold(body: SizedBox.shrink());
-        }
-        return Scaffold(
-          backgroundColor: Brand.background,
-          body: Stack(
-            children: [
-              // The cover, blurred huge behind everything.
-              if (t.thumb != null)
-                Positioned.fill(
-                  child: Opacity(
-                    opacity: 0.55,
-                    child: ImageFiltered(
-                      imageFilter: _blur,
-                      child: Image.network(t.thumb!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-                    ),
-                  ),
-                ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Brand.background.withAlpha(90), Brand.background.withAlpha(235)],
-                    ),
-                  ),
-                ),
-              ),
-              SafeArea(
-                child: Column(
-                  children: [
-                    Row(
+        if (t == null) return const SizedBox.shrink();
+        return GestureDetector(
+          onVerticalDragUpdate: (d) => setState(() => _drag = (_drag + d.delta.dy).clamp(0.0, 600.0).toDouble()),
+          onVerticalDragEnd: (d) {
+            if (_drag > 140 || (d.primaryVelocity ?? 0) > 900) {
+              Navigator.of(context).pop();
+            } else {
+              setState(() => _drag = 0);
+            }
+          },
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: _drag == 0 ? 250 : 0),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0, _drag, 0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(_drag > 0 ? 28 : 0)),
+              child: Material(
+                color: Colors.black,
+                child: StreamBuilder<PlayerState>(
+                  stream: p.player.playerStateStream,
+                  builder: (context, snap) {
+                    final playing = snap.data?.playing ?? false;
+                    return Stack(
+                      fit: StackFit.expand,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-                          onPressed: () => Navigator.of(context).pop(),
-                        ),
-                        const Spacer(),
-                        _Toggle(label: 'Lyrics', on: _lyrics, onTap: () => setState(() => _lyrics = !_lyrics)),
-                        const SizedBox(width: 6),
-                        IconButton(
-                          icon: const Icon(Icons.queue_music_rounded),
-                          onPressed: () => _showQueue(context),
+                        FlowingBackdrop(coverUrl: t.art(226), playing: playing),
+                        SafeArea(
+                          child: Column(
+                            children: [
+                              const SizedBox(height: 6),
+                              Container(width: 38, height: 5, decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(3))),
+                              Expanded(
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 320),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  child: switch (_panel) {
+                                    _Panel.cover => _CoverPanel(key: const ValueKey('cover'), track: t, playing: playing),
+                                    _Panel.lyrics => Column(
+                                        key: const ValueKey('lyrics'),
+                                        children: [
+                                          _CompactHeader(track: t),
+                                          Expanded(child: LyricsView(lyrics: p.lyrics, loading: p.lyricsLoading)),
+                                        ],
+                                      ),
+                                    _Panel.queue => Column(
+                                        key: const ValueKey('queue'),
+                                        children: [
+                                          _CompactHeader(track: t),
+                                          const Expanded(child: QueuePanel()),
+                                        ],
+                                      ),
+                                  },
+                                ),
+                              ),
+                              if (_panel == _Panel.cover) _TitleRow(track: t),
+                              if (p.error != null)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(28, 4, 28, 0),
+                                  child: Text('${tr('cant_play')}: ${p.error}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFFF8FB8), fontSize: 12)),
+                                ),
+                              const _SeekBar(),
+                              _Transport(playing: playing),
+                              if (_panel == _Panel.cover) const _Volume(),
+                              _BottomBar(panel: _panel, onLyrics: () => _toggle(_Panel.lyrics), onQueue: () => _toggle(_Panel.queue)),
+                              const SizedBox(height: 4),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 280),
-                        child: _lyrics ? LyricsView(key: const ValueKey('lyrics'), lyrics: p.lyrics, loading: p.lyricsLoading) : _Cover(key: const ValueKey('cover'), track: t),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 4),
-                          Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, color: Brand.textDim)),
-                          if (p.error != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(p.error!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.pink, fontSize: 12)),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const _Seek(),
-                    const _Controls(),
-                    const SizedBox(height: 18),
-                  ],
+                    );
+                  },
                 ),
               ),
-            ],
+            ),
           ),
         );
       },
     );
   }
-
-  void _showQueue(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Brand.surface,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => const FractionallySizedBox(heightFactor: 0.75, child: QueueView()),
-    );
-  }
 }
 
-final ui.ImageFilter _blur = ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40);
-
-class _Toggle extends StatelessWidget {
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-
-  const _Toggle({required this.label, required this.on, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: on ? Colors.white : Colors.white.withAlpha(30),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(label, style: TextStyle(color: on ? Colors.black : Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
-      ),
-    );
-  }
-}
-
-class _Cover extends StatelessWidget {
+/// The cover: full size while playing, settling smaller when paused.
+class _CoverPanel extends StatelessWidget {
   final Track track;
+  final bool playing;
 
-  const _Cover({super.key, required this.track});
+  const _CoverPanel({super.key, required this.track, required this.playing});
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final room = c.maxWidth - 48 < c.maxHeight - 24 ? c.maxWidth - 48 : c.maxHeight - 24;
-        final size = room < 80 ? 80.0 : room;
+        final room = c.maxWidth - 56 < c.maxHeight - 40 ? c.maxWidth - 56 : c.maxHeight - 40;
+        final size = room < 120 ? 120.0 : room;
         return Center(
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: const [BoxShadow(color: Color(0x88000000), blurRadius: 40, offset: Offset(0, 18))],
+          child: AnimatedScale(
+            scale: playing ? 1.0 : 0.80,
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.elasticOut,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 400),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [BoxShadow(color: Colors.black.withAlpha(playing ? 110 : 60), blurRadius: playing ? 44 : 20, offset: Offset(0, playing ? 22 : 10))],
+              ),
+              child: Artwork(url: track.art(720), size: size, radius: 14),
             ),
-            child: Hero(tag: 'art', child: Artwork(url: track.thumb, size: size, radius: 22)),
           ),
         );
       },
@@ -186,14 +171,109 @@ class _Cover extends StatelessWidget {
   }
 }
 
-class _Seek extends StatefulWidget {
-  const _Seek();
+/// Title and artist on the left; Favorite and More on the right.
+class _TitleRow extends StatelessWidget {
+  final Track track;
+
+  const _TitleRow({required this.track});
 
   @override
-  State<_Seek> createState() => _SeekState();
+  Widget build(BuildContext context) {
+    final fav = Store.instance.isFavorite(track.id);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 8, 14, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white)),
+                const SizedBox(height: 2),
+                Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 19, color: Colors.white.withAlpha(165))),
+              ],
+            ),
+          ),
+          _RoundButton(
+            icon: fav ? Icons.star_rounded : Icons.star_border_rounded,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Store.instance.toggleFavorite(track);
+            },
+          ),
+          const SizedBox(width: 10),
+          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track)),
+        ],
+      ),
+    );
+  }
 }
 
-class _SeekState extends State<_Seek> {
+class _RoundButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _RoundButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withAlpha(36),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(padding: const EdgeInsets.all(7), child: Icon(icon, color: Colors.white, size: 22)),
+      ),
+    );
+  }
+}
+
+/// A small cover and the song's names, over Lyrics and Playing Next.
+class _CompactHeader extends StatelessWidget {
+  final Track track;
+
+  const _CompactHeader({required this.track});
+
+  @override
+  Widget build(BuildContext context) {
+    final fav = Store.instance.isFavorite(track.id);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 14, 4),
+      child: Row(
+        children: [
+          Container(
+            decoration: const BoxDecoration(boxShadow: [BoxShadow(color: Color(0x55000000), blurRadius: 12, offset: Offset(0, 4))]),
+            child: Artwork(url: track.art(226), size: 64, radius: 8),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white)),
+                Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, color: Colors.white.withAlpha(165))),
+              ],
+            ),
+          ),
+          _RoundButton(icon: fav ? Icons.star_rounded : Icons.star_border_rounded, onTap: () => Store.instance.toggleFavorite(track)),
+          const SizedBox(width: 10),
+          _RoundButton(icon: Icons.more_horiz_rounded, onTap: () => showTrackMenu(context, track)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A thin bar that thickens while dragged, with the times under it.
+class _SeekBar extends StatefulWidget {
+  const _SeekBar();
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
   double? _drag;
 
   @override
@@ -204,183 +284,46 @@ class _SeekState extends State<_Seek> {
       builder: (context, snap) {
         final total = player.duration ?? Duration.zero;
         final pos = snap.data ?? Duration.zero;
-        final max = total.inMilliseconds.toDouble().clamp(1.0, double.infinity).toDouble();
-        final value = (_drag ?? pos.inMilliseconds.toDouble()).clamp(0.0, max).toDouble();
+        final totalMs = total.inMilliseconds;
+        final f = _drag ?? (totalMs == 0 ? 0.0 : (pos.inMilliseconds / totalMs).clamp(0.0, 1.0).toDouble());
+        final shown = Duration(milliseconds: (f * totalMs).round());
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Column(
-            children: [
-              Slider(
-                value: value,
-                max: max,
-                onChanged: (v) => setState(() => _drag = v),
-                onChangeEnd: (v) {
-                  player.seek(Duration(milliseconds: v.round()));
+          padding: const EdgeInsets.fromLTRB(28, 18, 28, 0),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              void at(double x) => setState(() => _drag = (x / c.maxWidth).clamp(0.0, 1.0).toDouble());
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (d) => at(d.localPosition.dx),
+                onHorizontalDragUpdate: (d) => at(d.localPosition.dx),
+                onHorizontalDragEnd: (_) {
+                  final v = _drag;
+                  if (v != null) player.seek(Duration(milliseconds: (v * totalMs).round()));
                   setState(() => _drag = null);
                 },
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
+                onTapUp: (d) => player.seek(Duration(milliseconds: (d.localPosition.dx / c.maxWidth * totalMs).round())),
+                child: Column(
                   children: [
-                    Text(formatDuration(Duration(milliseconds: value.round())), style: const TextStyle(color: Brand.textDim, fontSize: 12)),
-                    const Spacer(),
-                    Text(formatDuration(total), style: const TextStyle(color: Brand.textDim, fontSize: 12)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _Controls extends StatelessWidget {
-  const _Controls();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = PlayerController.instance;
-    return StreamBuilder<PlayerState>(
-      stream: p.player.playerStateStream,
-      builder: (context, snap) {
-        final playing = snap.data?.playing ?? false;
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            IconButton(
-              iconSize: 26,
-              color: Colors.white70,
-              icon: const Icon(Icons.shuffle_rounded),
-              onPressed: () {
-                p.shuffleUpNext();
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Up next shuffled'), duration: Duration(seconds: 1)));
-              },
-            ),
-            IconButton(iconSize: 40, icon: const Icon(Icons.skip_previous_rounded), onPressed: p.previous),
-            GestureDetector(
-              onTap: p.toggle,
-              child: Container(
-                width: 74,
-                height: 74,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-                child: p.loading
-                    ? const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 3, color: Brand.background))
-                    : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 44, color: Brand.background),
-              ),
-            ),
-            IconButton(iconSize: 40, icon: const Icon(Icons.skip_next_rounded), onPressed: p.hasNext ? p.next : null),
-            StreamBuilder<LoopMode>(
-              stream: p.player.loopModeStream,
-              builder: (context, s) {
-                final mode = s.data ?? LoopMode.off;
-                return IconButton(
-                  iconSize: 26,
-                  color: mode == LoopMode.off ? Colors.white70 : Brand.teal,
-                  icon: Icon(mode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded),
-                  onPressed: () => p.player.setLoopMode(mode == LoopMode.off ? LoopMode.one : LoopMode.off),
-                );
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// Synced lyrics that follow the song, the line being sung bright and centred.
-class LyricsView extends StatefulWidget {
-  final Lyrics lyrics;
-  final bool loading;
-
-  const LyricsView({super.key, required this.lyrics, required this.loading});
-
-  @override
-  State<LyricsView> createState() => _LyricsViewState();
-}
-
-class _LyricsViewState extends State<LyricsView> {
-  final _scroll = ScrollController();
-  final _keys = <int, GlobalKey>{};
-  int _active = -1;
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _follow(int i) {
-    if (i == _active) return;
-    _active = i;
-    final key = _keys[i];
-    final ctx = key?.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(ctx, alignment: 0.35, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = widget.lyrics;
-    if (l.isEmpty) {
-      return Center(
-        child: widget.loading
-            ? const CircularProgressIndicator(color: Brand.violet)
-            : const Text('No lyrics for this song', style: TextStyle(color: Brand.textDim)),
-      );
-    }
-    if (!l.synced) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Text(l.plain!, style: const TextStyle(fontSize: 22, height: 1.5, fontWeight: FontWeight.w700)),
-      );
-    }
-    final player = PlayerController.instance.player;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      builder: (context, snap) {
-        final pos = snap.data ?? Duration.zero;
-        var current = -1;
-        for (var i = 0; i < l.lines.length; i++) {
-          if (l.lines[i].at <= pos) current = i;
-        }
-        WidgetsBinding.instance.addPostFrameCallback((_) => _follow(current));
-        return ShaderMask(
-          shaderCallback: (r) => const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-            stops: [0, 0.12, 0.85, 1],
-          ).createShader(r),
-          blendMode: BlendMode.dstIn,
-          child: ListView.builder(
-            controller: _scroll,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 120),
-            itemCount: l.lines.length,
-            itemBuilder: (context, i) {
-              final line = l.lines[i];
-              final key = _keys.putIfAbsent(i, () => GlobalKey());
-              final active = i == current;
-              return GestureDetector(
-                key: key,
-                onTap: () => player.seek(line.at),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 250),
-                    style: TextStyle(
-                      fontSize: active ? 28 : 24,
-                      height: 1.25,
-                      fontWeight: FontWeight.w800,
-                      color: active ? Colors.white : Colors.white.withAlpha(i < current ? 80 : 110),
-                      shadows: active ? const [Shadow(color: Color(0xAA8B6CFF), blurRadius: 18)] : null,
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      height: _drag == null ? 7 : 12,
+                      alignment: Alignment.centerLeft,
+                      decoration: BoxDecoration(color: Colors.white.withAlpha(60), borderRadius: BorderRadius.circular(6)),
+                      child: FractionallySizedBox(
+                        widthFactor: f,
+                        heightFactor: 1,
+                        child: Container(decoration: BoxDecoration(color: Colors.white.withAlpha(_drag == null ? 200 : 255), borderRadius: BorderRadius.circular(6))),
+                      ),
                     ),
-                    child: Text(line.text.isEmpty ? '♪' : line.text),
-                  ),
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        Text(formatDuration(shown), style: TextStyle(color: Colors.white.withAlpha(150), fontSize: 12, fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        Text('-${formatDuration(total - shown)}', style: TextStyle(color: Colors.white.withAlpha(150), fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ],
                 ),
               );
             },
@@ -391,9 +334,150 @@ class _LyricsViewState extends State<LyricsView> {
   }
 }
 
-/// The queue: what's playing and what comes next.
-class QueueView extends StatelessWidget {
-  const QueueView({super.key});
+class _Transport extends StatelessWidget {
+  final bool playing;
+
+  const _Transport({required this.playing});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PlayerController.instance;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _PressIcon(icon: Icons.fast_rewind_rounded, size: 46, onTap: p.previous),
+          SizedBox(
+            width: 80,
+            height: 80,
+            child: p.loading
+                ? const Center(child: SizedBox(width: 34, height: 34, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3)))
+                : _PressIcon(
+                    icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 68,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      p.toggle();
+                    },
+                  ),
+          ),
+          _PressIcon(icon: Icons.fast_forward_rounded, size: 46, onTap: p.hasNext ? p.next : null),
+        ],
+      ),
+    );
+  }
+}
+
+/// An icon that shrinks a little under the finger, as the player's buttons do.
+class _PressIcon extends StatefulWidget {
+  final IconData icon;
+  final double size;
+  final VoidCallback? onTap;
+
+  const _PressIcon({required this.icon, required this.size, required this.onTap});
+
+  @override
+  State<_PressIcon> createState() => _PressIconState();
+}
+
+class _PressIconState extends State<_PressIcon> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+      onTapCancel: () => setState(() => _down = false),
+      onTapUp: enabled
+          ? (_) {
+              setState(() => _down = false);
+              widget.onTap!();
+            }
+          : null,
+      child: AnimatedScale(
+        scale: _down ? 0.82 : 1,
+        duration: const Duration(milliseconds: 140),
+        child: Icon(widget.icon, size: widget.size, color: enabled ? Colors.white : Colors.white38),
+      ),
+    );
+  }
+}
+
+/// The app's volume, from quiet to loud.
+class _Volume extends StatelessWidget {
+  const _Volume();
+
+  @override
+  Widget build(BuildContext context) {
+    final player = PlayerController.instance.player;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
+      child: Row(
+        children: [
+          Icon(Icons.volume_mute_rounded, color: Colors.white.withAlpha(150), size: 20),
+          Expanded(
+            child: StreamBuilder<double>(
+              stream: player.volumeStream,
+              builder: (context, snap) => SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 6,
+                  activeTrackColor: Colors.white.withAlpha(210),
+                  inactiveTrackColor: Colors.white.withAlpha(60),
+                  thumbColor: Colors.white,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 0),
+                  overlayShape: SliderComponentShape.noOverlay,
+                ),
+                child: Slider(value: (snap.data ?? 1.0).clamp(0.0, 1.0).toDouble(), onChanged: player.setVolume),
+              ),
+            ),
+          ),
+          Icon(Icons.volume_up_rounded, color: Colors.white.withAlpha(150), size: 20),
+        ],
+      ),
+    );
+  }
+}
+
+class _BottomBar extends StatelessWidget {
+  final _Panel panel;
+  final VoidCallback onLyrics;
+  final VoidCallback onQueue;
+
+  const _BottomBar({required this.panel, required this.onLyrics, required this.onQueue});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(IconData icon, bool on, VoidCallback onTap) => GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: on ? Colors.white.withAlpha(235) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 24, color: on ? Colors.black : Colors.white.withAlpha(190)),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(40, 10, 40, 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          button(Icons.format_quote_rounded, panel == _Panel.lyrics, onLyrics),
+          button(Icons.list_rounded, panel == _Panel.queue, onQueue),
+        ],
+      ),
+    );
+  }
+}
+
+/// Playing Next: shuffle, repeat and autoplay, then the songs to come, dragged to reorder.
+class QueuePanel extends StatelessWidget {
+  const QueuePanel({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -401,23 +485,96 @@ class QueueView extends StatelessWidget {
     return ListenableBuilder(
       listenable: p,
       builder: (context, _) {
-        return ListView.builder(
-          itemCount: p.queue.length,
-          itemBuilder: (context, i) {
-            final t = p.queue[i];
-            final here = i == p.index;
-            return ListTile(
-              leading: Artwork(url: t.thumb, size: 46),
-              title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: here ? Brand.violet : Colors.white)),
-              subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
-              trailing: here
-                  ? const Icon(Icons.graphic_eq_rounded, color: Brand.violet)
-                  : IconButton(icon: const Icon(Icons.close_rounded, color: Brand.textDim), onPressed: () => p.removeAt(i)),
-              onTap: () => p.jumpTo(i),
-            );
-          },
+        final start = p.index + 1;
+        final upcoming = start < p.queue.length ? p.queue.length - start : 0;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 14, 22, 6),
+              child: Row(
+                children: [
+                  _Pill(icon: Icons.shuffle_rounded, on: false, onTap: p.shuffleUpNext),
+                  const SizedBox(width: 10),
+                  StreamBuilder<LoopMode>(
+                    stream: p.player.loopModeStream,
+                    builder: (context, s) {
+                      final mode = s.data ?? LoopMode.off;
+                      return _Pill(
+                        icon: mode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                        on: mode != LoopMode.off,
+                        onTap: () => p.player.setLoopMode(mode == LoopMode.off ? LoopMode.one : LoopMode.off),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 10),
+                  _Pill(icon: Icons.all_inclusive_rounded, on: p.autoplay, onTap: () => p.setAutoplay(!p.autoplay)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 10, 22, 4),
+              child: Row(
+                children: [
+                  Text(tr('up_next'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white)),
+                  const Spacer(),
+                  if (p.autoplay) Text(tr('autoplay'), style: TextStyle(color: Colors.white.withAlpha(150), fontSize: 13)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ReorderableListView.builder(
+                padding: const EdgeInsets.only(bottom: 12),
+                itemCount: upcoming,
+                onReorder: (from, to) => p.move(start + from, start + to),
+                proxyDecorator: (child, _, __) => Material(color: Colors.white.withAlpha(30), borderRadius: BorderRadius.circular(10), child: child),
+                itemBuilder: (context, i) {
+                  final t = p.queue[start + i];
+                  return Dismissible(
+                    key: ValueKey('q${t.id}$i'),
+                    direction: DismissDirection.endToStart,
+                    background: Container(color: const Color(0xCCFF3B30), alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), child: const Icon(Icons.delete_rounded)),
+                    onDismissed: (_) => p.removeAt(start + i),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.only(left: 22, right: 8),
+                      leading: Artwork(url: t.thumb, size: 44, radius: 6),
+                      title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
+                      subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withAlpha(150))),
+                      trailing: ReorderableDragStartListener(index: i, child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle_rounded, color: Colors.white54))),
+                      onTap: () => p.jumpTo(start + i),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         );
       },
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  final IconData icon;
+  final bool on;
+  final VoidCallback onTap;
+
+  const _Pill({required this.icon, required this.on, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(color: on ? Colors.white.withAlpha(235) : Colors.white.withAlpha(36), borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, size: 22, color: on ? Colors.black : Colors.white),
+        ),
+      ),
     );
   }
 }
