@@ -9,7 +9,7 @@ import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.4.0';
+const appVersion = '0.4.1';
 
 /// The round account picture at the top right of Home, New and Library; opens Settings.
 class AccountButton extends StatelessWidget {
@@ -81,6 +81,21 @@ class SettingsScreen extends StatelessWidget {
                   _Action(label: tr('sign_in'), onTap: () => openLogin(context)),
                   _Action(label: tr('sign_in_cookie'), onTap: () => openCookieSignIn(context)),
                 ],
+              ]),
+              _Group(title: tr('appearance'), children: [
+                _Slider(
+                  label: tr('transparency'),
+                  value: s.transparency,
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  show: '${(s.transparency * 100).round()}%',
+                  onChanged: (v) => s.update((s) => s.transparency = v),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(tr('transparency_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
               ]),
               _Group(title: tr('playback'), children: [
                 _Switch(label: tr('autoplay'), detail: tr('autoplay_desc'), value: s.autoplay, onChanged: (v) => s.update((s) => s.autoplay = v)),

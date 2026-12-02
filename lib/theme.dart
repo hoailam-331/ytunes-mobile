@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'settings.dart';
+
 /// Ytunes' colours, the same as the desktop app's.
 class Brand {
   static const violet = Color(0xFF8B6CFF);
@@ -51,22 +53,38 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(listenable: Settings.instance, builder: (context, _) => _glass());
+  }
+
+  Widget _glass() {
+    // Settings › Appearance › Transparency: 0.5 is the designed look; clearer has less
+    // white and less blur, more frosted has more of both and a dark backing.
+    final t = Settings.instance.transparency;
+    final tint = opacity * 2 * (1 - t);
+    final blur = this.blur * (0.2 + 1.6 * (1 - t));
+    final dark = t < 0.5 ? ((0.5 - t) * 1.1 * 255).round() : 0;
     return ClipRRect(
       borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
         child: Container(
           padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Colors.white.withAlpha((opacity * 1.6 * 255).round()), Colors.white.withAlpha((opacity * 0.6 * 255).round())],
+          color: Colors.black.withAlpha(dark),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.white.withAlpha((tint * 1.6 * 255).round().clamp(0, 255)),
+                  Colors.white.withAlpha((tint * 0.6 * 255).round().clamp(0, 255)),
+                ],
+              ),
+              border: Border.all(color: Colors.white.withAlpha((46 * (1.3 - t * 0.6)).round()), width: 1),
             ),
-            border: Border.all(color: Colors.white.withAlpha(46), width: 1),
+            child: child,
           ),
-          child: child,
         ),
       ),
     );

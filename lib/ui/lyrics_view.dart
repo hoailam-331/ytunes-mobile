@@ -6,6 +6,7 @@
 // through the breaks. Tap a line to jump there; the sliders button picks the source,
 // translation, romanization and timing.
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -41,6 +42,7 @@ class _LyricsViewState extends State<LyricsView> {
     super.didUpdateWidget(old);
     if (!identical(old.lyrics, widget.lyrics)) {
       _active = -2;
+      _first = true;
       _keys.clear();
       if (_scroll.hasClients) _scroll.jumpTo(0);
     }
@@ -48,18 +50,56 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   void dispose() {
+    _resume?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
-  void _follow(int i) {
-    if (i == _active) return;
-    _active = i;
+  bool _first = true;
+  Timer? _resume;
+
+  /// Keeps line [i] in view. Lines far away aren't built yet, so it first jumps toward
+  /// them a screen at a time (a frame each) until the line exists, then glides to it.
+  void _follow(int i, int count) {
+    if (i == _active || !_scroll.hasClients) return;
     if (DateTime.now().difference(_userScrolled) < const Duration(seconds: 3)) return;
-    final ctx = _keys[i < 0 ? 0 : i]?.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(ctx, alignment: 0.26, duration: const Duration(milliseconds: 700), curve: Curves.easeOutQuart);
+    final target = i < 0 ? 0 : i;
+    final ctx = _keys[target]?.currentContext;
+    if (ctx == null) {
+      final pos = _scroll.position;
+      int? nearest;
+      for (final e in _keys.entries) {
+        if (e.value.currentContext == null) continue;
+        if (nearest == null || (e.key - target).abs() < (nearest - target).abs()) nearest = e.key;
+      }
+      final to = nearest == null
+          ? pos.maxScrollExtent * target / (count == 0 ? 1 : count)
+          : pos.pixels + (target > nearest ? 1 : -1) * pos.viewportDimension * 0.9;
+      _scroll.jumpTo(to.clamp(0.0, pos.maxScrollExtent).toDouble());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _follow(i, count);
+      });
+      return;
     }
+    _active = i;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.26,
+      duration: _first ? Duration.zero : const Duration(milliseconds: 700),
+      curve: Curves.easeOutQuart,
+    );
+    _first = false;
+  }
+
+  /// After the listener scrolls by hand, follow the song again three seconds later.
+  void _userScroll() {
+    _userScrolled = DateTime.now();
+    _resume?.cancel();
+    _resume = Timer(const Duration(milliseconds: 3100), () {
+      if (!mounted) return;
+      _active = -3;
+      setState(() {});
+    });
   }
 
   @override
@@ -97,7 +137,7 @@ class _LyricsViewState extends State<LyricsView> {
     final player = p.player;
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n is UserScrollNotification) _userScrolled = DateTime.now();
+        if (n is ScrollUpdateNotification && n.dragDetails != null) _userScroll();
         return false;
       },
       child: StreamBuilder<Duration>(
@@ -109,7 +149,7 @@ class _LyricsViewState extends State<LyricsView> {
             if (l.lines[i].start <= pos) current = i;
           }
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _follow(current);
+            if (mounted) _follow(current, l.lines.length);
           });
           return ShaderMask(
             shaderCallback: (r) => const LinearGradient(
@@ -221,24 +261,10 @@ class _Line extends StatelessWidget {
     final align = right ? CrossAxisAlignment.end : CrossAxisAlignment.start;
     final main = line.parts.where((p) => !p.bg).toList();
     final back = line.parts.where((p) => p.bg).toList();
-    Widget words;
-    if (main.isNotEmpty) {
-      words = _Words(parts: main, pos: active ? pos : (past ? 1 << 40 : -1), style: _lineStyle, right: right);
-    } else {
-      words = Text(line.text, textAlign: right ? TextAlign.right : TextAlign.left, style: _lineStyle);
-      if (active) {
-        final span = (line.dur > 0 ? line.end : nextStart) - line.start;
-        final f = span > 0 ? ((pos - line.start) / span).clamp(0.0, 1.0).toDouble() : 1.0;
-        words = ShaderMask(
-          blendMode: BlendMode.modulate,
-          shaderCallback: (r) => LinearGradient(
-            colors: const [Colors.white, Colors.white, Color(0x66FFFFFF), Color(0x66FFFFFF)],
-            stops: [0, f, (f + 0.08).clamp(0.0, 1.0).toDouble(), 1],
-          ).createShader(r),
-          child: words,
-        );
-      }
-    }
+    // Only the line is timed: spread its time over its words by their length, so it
+    // still lights word by word, row after row.
+    final timed = main.isNotEmpty ? main : _spread(line, nextStart);
+    final Widget words = _Words(parts: timed, pos: active ? pos : (past ? 1 << 40 : -1), style: _lineStyle, right: right);
     final dim = active ? 1.0 : (past ? 0.34 : 0.44);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11),
@@ -278,6 +304,24 @@ class _Line extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A line-timed line's words, each given a share of the line's time by its length.
+List<LyricPart> _spread(LyricLine line, int nextStart) {
+  final words = RegExp(r'\S+\s*').allMatches(line.text).map((m) => m.group(0)!).toList();
+  if (words.isEmpty) return const [];
+  final end = line.dur > 0 ? line.end : nextStart;
+  // Sung a little faster than the gap to the next line, which often holds a breath.
+  final span = ((end - line.start) * 0.85).round();
+  final total = words.fold<int>(0, (s, w) => s + w.trim().length + 1);
+  final out = <LyricPart>[];
+  var at = line.start;
+  for (final w in words) {
+    final d = total == 0 ? 0 : (span * (w.trim().length + 1) / total).round();
+    out.add(LyricPart(at, d, w));
+    at += d;
+  }
+  return out;
 }
 
 /// Words made of timed parts, each filling from left to right and lifting a little as

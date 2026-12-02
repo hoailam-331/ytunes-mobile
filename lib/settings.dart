@@ -38,6 +38,9 @@ class Settings extends ChangeNotifier {
   /// The language of titles and charts: empty follows the phone.
   String contentLanguage = '';
 
+  /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
+  double transparency = 0.5;
+
   /// Lyrics: show a translation under each line, into [translateTo].
   bool translateLyrics = false;
   String translateTo = 'vi';
@@ -69,6 +72,7 @@ class Settings extends ChangeNotifier {
       autoplay = j['autoplay'] != false;
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
+      transparency = (j['transparency'] is num ? (j['transparency'] as num).toDouble() : 0.5).clamp(0.0, 1.0).toDouble();
       translateLyrics = j['translateLyrics'] == true;
       if (j['translateTo'] is String) translateTo = j['translateTo'] as String;
       romanizeLyrics = j['romanizeLyrics'] != false;
@@ -93,6 +97,7 @@ class Settings extends ChangeNotifier {
         'autoplay': autoplay,
         'history': history,
         'contentLanguage': contentLanguage,
+        'transparency': transparency,
         'translateLyrics': translateLyrics,
         'translateTo': translateTo,
         'romanizeLyrics': romanizeLyrics,
