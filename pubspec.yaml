@@ -1,7 +1,7 @@
 name: ytunes
 description: "Ytunes for Android and iOS: a YouTube Music client."
 publish_to: "none"
-version: 0.3.0+3
+version: 0.4.0+4
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -15,6 +15,7 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   crypto: any
   wakelock_plus: any
+  xml: any
 
 dev_dependencies:
   flutter_launcher_icons: any

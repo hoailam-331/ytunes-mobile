@@ -38,6 +38,20 @@ class Settings extends ChangeNotifier {
   /// The language of titles and charts: empty follows the phone.
   String contentLanguage = '';
 
+  /// Lyrics: show a translation under each line, into [translateTo].
+  bool translateLyrics = false;
+  String translateTo = 'vi';
+
+  /// Lyrics: show how lines in other scripts are read, in Latin letters.
+  bool romanizeLyrics = true;
+
+  /// Lyrics: ask NetEase too.
+  bool neteaseLyrics = true;
+
+  /// Lyrics: each song's timing offset (ms, + shows lines later) and picked source.
+  final Map<String, int> lyricOffsets = {};
+  final Map<String, String> lyricPins = {};
+
   Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/settings.json');
 
   Future<void> load() async {
@@ -55,6 +69,14 @@ class Settings extends ChangeNotifier {
       autoplay = j['autoplay'] != false;
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
+      translateLyrics = j['translateLyrics'] == true;
+      if (j['translateTo'] is String) translateTo = j['translateTo'] as String;
+      romanizeLyrics = j['romanizeLyrics'] != false;
+      neteaseLyrics = j['neteaseLyrics'] != false;
+      final o = j['lyricOffsets'];
+      if (o is Map) o.forEach((k, v) => v is int ? lyricOffsets['$k'] = v : null);
+      final p = j['lyricPins'];
+      if (p is Map) p.forEach((k, v) => v is String ? lyricPins['$k'] = v : null);
     } catch (_) {}
   }
 
@@ -71,6 +93,12 @@ class Settings extends ChangeNotifier {
         'autoplay': autoplay,
         'history': history,
         'contentLanguage': contentLanguage,
+        'translateLyrics': translateLyrics,
+        'translateTo': translateTo,
+        'romanizeLyrics': romanizeLyrics,
+        'neteaseLyrics': neteaseLyrics,
+        'lyricOffsets': lyricOffsets,
+        'lyricPins': lyricPins,
       }));
     } catch (_) {}
   }

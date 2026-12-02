@@ -5,9 +5,11 @@ import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'login.dart';
+import 'lyrics_view.dart';
+import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.3.0';
+const appVersion = '0.4.0';
 
 /// The round account picture at the top right of Home, New and Library; opens Settings.
 class AccountButton extends StatelessWidget {
@@ -103,6 +105,42 @@ class SettingsScreen extends StatelessWidget {
                 _Switch(label: tr('vinyl'), detail: tr('vinyl_desc'), value: s.vinyl, onChanged: (v) => s.update((s) => s.vinyl = v)),
                 _Switch(label: tr('skip_silence'), detail: tr('skip_silence_desc'), value: s.skipSilence, onChanged: (v) => s.update((s) => s.skipSilence = v)),
                 _Switch(label: tr('keep_screen_on'), value: s.keepScreenOn, onChanged: (v) => s.update((s) => s.keepScreenOn = v)),
+              ]),
+              _Group(title: tr('lyrics'), children: [
+                _Switch(
+                  label: tr('translate_lyrics'),
+                  value: s.translateLyrics,
+                  onChanged: (v) {
+                    s.update((s) => s.translateLyrics = v);
+                    PlayerController.instance.refreshLyricExtras();
+                  },
+                ),
+                if (s.translateLyrics)
+                  ListTile(
+                    title: Text(tr('translate_to')),
+                    trailing: DropdownButton<String>(
+                      value: lyricLanguages.containsKey(s.translateTo) ? s.translateTo : null,
+                      hint: Text(s.translateTo),
+                      dropdownColor: const Color(0xFF2A2540),
+                      underline: const SizedBox(),
+                      items: [for (final e in lyricLanguages.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        s.update((s) => s.translateTo = v);
+                        PlayerController.instance.refreshLyricExtras();
+                      },
+                    ),
+                  ),
+                _Switch(
+                  label: tr('romanize_lyrics'),
+                  detail: tr('romanize_desc'),
+                  value: s.romanizeLyrics,
+                  onChanged: (v) {
+                    s.update((s) => s.romanizeLyrics = v);
+                    PlayerController.instance.refreshLyricExtras();
+                  },
+                ),
+                _Switch(label: tr('netease_lyrics'), detail: tr('netease_desc'), value: s.neteaseLyrics, onChanged: (v) => s.update((s) => s.neteaseLyrics = v)),
               ]),
               _Group(title: tr('content'), children: [
                 _Switch(label: tr('hide_explicit'), detail: tr('hide_explicit_desc'), value: s.hideExplicit, onChanged: (v) => s.update((s) => s.hideExplicit = v)),

@@ -144,22 +144,67 @@ class ArtistPage {
   const ArtistPage({required this.name, this.thumb, this.top = const [], this.shelves = const [], this.channelId, this.subscribed = false, this.subscribers});
 }
 
-/// A line of synced lyrics.
-class LyricLine {
-  final Duration at;
-  final String text;
+/// A timed piece of a lyric line: a syllable, a word or a few words (ms).
+class LyricPart {
+  final int start;
+  int dur;
+  String text;
 
-  const LyricLine(this.at, this.text);
+  /// Background vocals, shown smaller under the line.
+  final bool bg;
+
+  LyricPart(this.start, this.dur, this.text, {this.bg = false});
+
+  int get end => start + dur;
 }
 
+/// A line of lyrics; [parts] are empty unless each word is timed.
+class LyricLine {
+  final Duration at;
+  int dur;
+  final String text;
+  final List<LyricPart> parts;
+
+  /// The singer: v1, v2, … (v2 sings on the right), v1000 for everyone.
+  final String? agent;
+
+  /// A long gap nobody sings over, shown as three dots.
+  final bool instrumental;
+  String? translation;
+  String? romanization;
+
+  LyricLine(this.at, this.text, {this.dur = 0, this.parts = const [], this.agent, this.instrumental = false, this.translation, this.romanization});
+
+  int get start => at.inMilliseconds;
+  int get end => start + dur;
+  bool get sung => !instrumental && text.trim().isNotEmpty;
+}
+
+/// One source's lyrics.
 class Lyrics {
   final List<LyricLine> lines;
 
   /// Plain text when there's no timing.
   final String? plain;
 
-  const Lyrics({this.lines = const [], this.plain});
+  /// Where they come from ("Unison", "LRCLib", "NetEase", "YouTube Music").
+  final String source;
+
+  /// Every word timed (karaoke), not just each line.
+  final bool wordSynced;
+  final String? language;
+  final List<String> songwriters;
+
+  /// A credit the source asks for ("Lyrics by … on Unison").
+  final String? credit;
+
+  const Lyrics({this.lines = const [], this.plain, this.source = '', this.wordSynced = false, this.language, this.songwriters = const [], this.credit});
 
   bool get synced => lines.isNotEmpty;
-  bool get isEmpty => lines.isEmpty && (plain == null || plain!.trim().isEmpty);
+  bool get isEmpty => !lines.any((l) => l.sung) && (plain == null || plain!.trim().isEmpty);
+
+  /// How finely timed, for picking the best: by word, by line, plain.
+  int get rank => wordSynced ? 2 : (synced ? 1 : 0);
+
+  String get kindLabel => wordSynced ? 'Karaoke' : (synced ? 'Synced' : 'Plain');
 }

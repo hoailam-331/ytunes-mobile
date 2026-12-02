@@ -1,13 +1,19 @@
-// Lyrics the way Apple Music sings them: big bold lines on the left, the one being sung
-// lighting up from left to right as it goes, the others dimmed and blurred by how far
-// they are, and the page gliding to keep up. Tap a line to jump there.
+// Lyrics as the desktop Ytunes sings them, laid out like Apple Music: big bold lines on
+// the left (a second singer's on the right), the line being sung lit word by word
+// (each word filling and lifting as it's sung) or swept left to right when only lines
+// are timed, background vocals smaller underneath, romanization and translation under
+// each line, the other lines dimmed and blurred by distance, three dots breathing
+// through the breaks. Tap a line to jump there; the sliders button picks the source,
+// translation, romanization and timing.
 
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../api/models.dart';
 import '../player.dart';
+import '../settings.dart';
 import '../strings.dart';
 
 class LyricsView extends StatefulWidget {
@@ -26,8 +32,8 @@ class _LyricsViewState extends State<LyricsView> {
   int _active = -2;
   DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
   late final Stream<Duration> _position = PlayerController.instance.player.createPositionStream(
-    minPeriod: const Duration(milliseconds: 33),
-    maxPeriod: const Duration(milliseconds: 66),
+    minPeriod: const Duration(milliseconds: 16),
+    maxPeriod: const Duration(milliseconds: 33),
   );
 
   @override
@@ -52,12 +58,30 @@ class _LyricsViewState extends State<LyricsView> {
     if (DateTime.now().difference(_userScrolled) < const Duration(seconds: 3)) return;
     final ctx = _keys[i < 0 ? 0 : i]?.currentContext;
     if (ctx != null) {
-      Scrollable.ensureVisible(ctx, alignment: 0.28, duration: const Duration(milliseconds: 650), curve: Curves.easeOutQuart);
+      Scrollable.ensureVisible(ctx, alignment: 0.26, duration: const Duration(milliseconds: 700), curve: Curves.easeOutQuart);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = PlayerController.instance;
+    return ListenableBuilder(
+      listenable: p,
+      builder: (context, _) => Stack(
+        children: [
+          Positioned.fill(child: _body(p)),
+          if (p.lyricSources.isNotEmpty)
+            Positioned(
+              right: 14,
+              top: 4,
+              child: _ToolButton(icon: Icons.tune_rounded, onTap: () => showLyricsOptions(context)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(PlayerController p) {
     final l = widget.lyrics;
     if (l.isEmpty) {
       return Center(
@@ -69,13 +93,8 @@ class _LyricsViewState extends State<LyricsView> {
               ),
       );
     }
-    if (!l.synced) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 80),
-        child: Text(l.plain!, style: const TextStyle(fontSize: 26, height: 1.35, fontWeight: FontWeight.w800, color: Colors.white)),
-      );
-    }
-    final player = PlayerController.instance.player;
+    if (!l.synced) return _plain(l, p);
+    final player = p.player;
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n is UserScrollNotification) _userScrolled = DateTime.now();
@@ -84,92 +103,68 @@ class _LyricsViewState extends State<LyricsView> {
       child: StreamBuilder<Duration>(
         stream: _position,
         builder: (context, snap) {
-          final pos = snap.data ?? player.position;
+          final pos = (snap.data ?? player.position).inMilliseconds + p.lyricsOffset;
           var current = -1;
           for (var i = 0; i < l.lines.length; i++) {
-            if (l.lines[i].at <= pos) current = i;
+            if (l.lines[i].start <= pos) current = i;
           }
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _follow(current);
           });
-          // Before the first line, and in a long break, three dots breathe.
-          final firstAt = l.lines.first.at;
-          final intro = current < 0 && firstAt > const Duration(seconds: 3);
           return ShaderMask(
             shaderCallback: (r) => const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-              stops: [0, 0.10, 0.82, 1],
+              stops: [0, 0.09, 0.84, 1],
             ).createShader(r),
             blendMode: BlendMode.dstIn,
             child: ListView.builder(
               controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(24, 90, 24, 320),
+              padding: const EdgeInsets.fromLTRB(24, 80, 24, 320),
               itemCount: l.lines.length + 1,
-              itemBuilder: (context, j) {
-                if (j == 0) {
-                  return AnimatedSize(
-                    duration: const Duration(milliseconds: 300),
-                    child: intro ? _Dots(progress: pos.inMilliseconds / firstAt.inMilliseconds) : const SizedBox(width: double.infinity),
-                  );
-                }
-                final i = j - 1;
+              itemBuilder: (context, i) {
+                if (i == l.lines.length) return _Credits(lyrics: l);
                 final line = l.lines[i];
                 final key = _keys.putIfAbsent(i, () => GlobalKey());
+                final active = i == current || (line.parts.isNotEmpty && pos >= line.start && pos < line.end);
                 final distance = (i - current).abs();
-                final active = i == current;
-                // How far through the line the song is, for the left-to-right light.
-                final end = i + 1 < l.lines.length ? l.lines[i + 1].at : line.at + const Duration(seconds: 5);
-                final span = (end - line.at).inMilliseconds;
-                final progress = active && span > 0 ? ((pos - line.at).inMilliseconds / span).clamp(0.0, 1.0).toDouble() : (i < current ? 1.0 : 0.0);
-                final blur = active ? 0.0 : (distance * 0.9).clamp(0.0, 3.2).toDouble();
-                final text = line.text.trim().isEmpty ? '♪' : line.text;
-                Widget words = Text(
-                  text,
-                  style: const TextStyle(fontSize: 31, height: 1.22, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: Colors.white),
-                );
-                if (active) {
-                  words = ShaderMask(
-                    blendMode: BlendMode.modulate,
-                    shaderCallback: (r) => LinearGradient(
-                      colors: const [Colors.white, Colors.white, Color(0x66FFFFFF), Color(0x66FFFFFF)],
-                      stops: [0, progress, (progress + 0.08).clamp(0.0, 1.0).toDouble(), 1],
-                    ).createShader(r),
-                    child: words,
+                final blur = active ? 0.0 : (distance * 0.8).clamp(0.0, 3.0).toDouble();
+                Widget child;
+                if (line.instrumental) {
+                  final f = active && line.dur > 0 ? ((pos - line.start) / line.dur).clamp(0.0, 1.0).toDouble() : (i < current ? 1.0 : 0.0);
+                  child = AnimatedSize(
+                    duration: const Duration(milliseconds: 300),
+                    alignment: Alignment.topLeft,
+                    child: active ? _Dots(progress: f) : const SizedBox(width: double.infinity, height: 0),
+                  );
+                } else {
+                  final tr = i < p.lyricTranslations.length ? p.lyricTranslations[i] : null;
+                  final ro = i < p.lyricRomanizations.length ? p.lyricRomanizations[i] : null;
+                  child = _Line(
+                    line: line,
+                    active: active,
+                    past: i < current,
+                    pos: pos,
+                    nextStart: i + 1 < l.lines.length ? l.lines[i + 1].start : line.start + 5000,
+                    translation: Settings.instance.translateLyrics ? (tr ?? line.translation) : null,
+                    romanization: Settings.instance.romanizeLyrics ? (line.romanization ?? ro) : null,
+                  );
+                  child = ImageFiltered(
+                    enabled: blur > 0.05,
+                    imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                    child: child,
                   );
                 }
                 return GestureDetector(
                   key: key,
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    player.seek(line.at);
+                    HapticFeedback.selectionClick();
+                    player.seek(Duration(milliseconds: (line.start - p.lyricsOffset).clamp(0, 1 << 30).toInt()));
                     _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
                   },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: AnimatedScale(
-                      scale: active ? 1.0 : 0.965,
-                      alignment: Alignment.centerLeft,
-                      duration: const Duration(milliseconds: 420),
-                      curve: Curves.easeOutBack,
-                      child: AnimatedOpacity(
-                        opacity: active ? 1.0 : (i < current ? 0.32 : 0.42),
-                        duration: const Duration(milliseconds: 350),
-                        child: ImageFiltered(
-                          enabled: blur > 0.05,
-                          imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                          child: Container(
-                            alignment: Alignment.centerLeft,
-                            decoration: active
-                                ? const BoxDecoration(boxShadow: [BoxShadow(color: Color(0x22FFFFFF), blurRadius: 30, spreadRadius: -10)])
-                                : null,
-                            child: words,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: child,
                 );
               },
             ),
@@ -178,9 +173,200 @@ class _LyricsViewState extends State<LyricsView> {
       ),
     );
   }
+
+  Widget _plain(Lyrics l, PlayerController p) {
+    final lines = (l.plain ?? '').split('\n');
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 56, 24, 120),
+      children: [
+        for (var i = 0; i < lines.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(lines[i], style: const TextStyle(fontSize: 26, height: 1.25, fontWeight: FontWeight.w800, color: Colors.white)),
+                if (Settings.instance.romanizeLyrics && i < p.lyricRomanizations.length && p.lyricRomanizations[i] != null)
+                  Text(p.lyricRomanizations[i]!, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white.withAlpha(170))),
+                if (Settings.instance.translateLyrics && i < p.lyricTranslations.length && p.lyricTranslations[i] != null)
+                  Text(p.lyricTranslations[i]!, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: Colors.white.withAlpha(140))),
+              ],
+            ),
+          ),
+        _Credits(lyrics: l),
+      ],
+    );
+  }
 }
 
-/// Three dots that fill one by one through an instrumental intro.
+const _lineStyle = TextStyle(fontSize: 31, height: 1.22, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: Colors.white);
+const _bgStyle = TextStyle(fontSize: 21, height: 1.25, fontWeight: FontWeight.w700, color: Colors.white);
+
+/// One sung line: words lit as sung (or a sweep), background vocals, romanization and
+/// translation; a second singer's on the right.
+class _Line extends StatelessWidget {
+  final LyricLine line;
+  final bool active;
+  final bool past;
+  final int pos;
+  final int nextStart;
+  final String? translation;
+  final String? romanization;
+
+  const _Line({required this.line, required this.active, required this.past, required this.pos, required this.nextStart, this.translation, this.romanization});
+
+  @override
+  Widget build(BuildContext context) {
+    final right = line.agent == 'v2';
+    final align = right ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+    final main = line.parts.where((p) => !p.bg).toList();
+    final back = line.parts.where((p) => p.bg).toList();
+    Widget words;
+    if (main.isNotEmpty) {
+      words = _Words(parts: main, pos: active ? pos : (past ? 1 << 40 : -1), style: _lineStyle, right: right);
+    } else {
+      words = Text(line.text, textAlign: right ? TextAlign.right : TextAlign.left, style: _lineStyle);
+      if (active) {
+        final span = (line.dur > 0 ? line.end : nextStart) - line.start;
+        final f = span > 0 ? ((pos - line.start) / span).clamp(0.0, 1.0).toDouble() : 1.0;
+        words = ShaderMask(
+          blendMode: BlendMode.modulate,
+          shaderCallback: (r) => LinearGradient(
+            colors: const [Colors.white, Colors.white, Color(0x66FFFFFF), Color(0x66FFFFFF)],
+            stops: [0, f, (f + 0.08).clamp(0.0, 1.0).toDouble(), 1],
+          ).createShader(r),
+          child: words,
+        );
+      }
+    }
+    final dim = active ? 1.0 : (past ? 0.34 : 0.44);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      child: AnimatedScale(
+        scale: active ? 1.0 : 0.965,
+        alignment: right ? Alignment.centerRight : Alignment.centerLeft,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutBack,
+        child: AnimatedOpacity(
+          opacity: dim,
+          duration: const Duration(milliseconds: 350),
+          child: SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: align,
+              children: [
+                words,
+                if (back.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Opacity(opacity: 0.8, child: _Words(parts: back, pos: active ? pos : (past ? 1 << 40 : -1), style: _bgStyle, right: right)),
+                  ),
+                if (romanization != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(romanization!, textAlign: right ? TextAlign.right : TextAlign.left, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white.withAlpha(185))),
+                  ),
+                if (translation != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(translation!, textAlign: right ? TextAlign.right : TextAlign.left, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: Colors.white.withAlpha(150))),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Words made of timed parts, each filling from left to right and lifting a little as
+/// it's sung; long held words glow.
+class _Words extends StatelessWidget {
+  final List<LyricPart> parts;
+  final int pos;
+  final TextStyle style;
+  final bool right;
+
+  const _Words({required this.parts, required this.pos, required this.style, required this.right});
+
+  @override
+  Widget build(BuildContext context) {
+    // Parts into words, so a line only wraps between words.
+    final words = <List<LyricPart>>[];
+    var cur = <LyricPart>[];
+    for (final p in parts) {
+      cur.add(p);
+      if (p.text.endsWith(' ') || p.text.endsWith('　')) {
+        words.add(cur);
+        cur = [];
+      }
+    }
+    if (cur.isNotEmpty) words.add(cur);
+    return Wrap(
+      alignment: right ? WrapAlignment.end : WrapAlignment.start,
+      crossAxisAlignment: WrapCrossAlignment.end,
+      children: [
+        for (final w in words)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [for (final p in w) _part(p)],
+          ),
+      ],
+    );
+  }
+
+  Widget _part(LyricPart p) {
+    final f = pos <= p.start ? 0.0 : (p.dur <= 0 || pos >= p.end ? 1.0 : (pos - p.start) / p.dur);
+    final glow = p.dur > 1000 && f > 0 && f < 1;
+    Widget t = Text(p.text, style: style);
+    if (f <= 0) {
+      t = Opacity(opacity: 0.42, child: t);
+    } else if (f < 1) {
+      t = ShaderMask(
+        blendMode: BlendMode.modulate,
+        shaderCallback: (r) => LinearGradient(
+          colors: const [Colors.white, Colors.white, Color(0x6BFFFFFF), Color(0x6BFFFFFF)],
+          stops: [0, f, (f + 0.12).clamp(0.0, 1.0).toDouble(), 1],
+        ).createShader(r),
+        child: t,
+      );
+    }
+    if (glow) {
+      t = DecoratedBox(
+        decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.white.withAlpha((60 * (1 - (f - 0.5).abs() * 2)).round().clamp(0, 255)), blurRadius: 22)]),
+        child: t,
+      );
+    }
+    final lift = f <= 0 ? 0.0 : (f >= 1 ? -2.0 : -2.0 * f);
+    return Transform.translate(offset: Offset(0, lift), child: t);
+  }
+}
+
+/// Where the lyrics come from and who wrote them, at the end.
+class _Credits extends StatelessWidget {
+  final Lyrics lyrics;
+
+  const _Credits({required this.lyrics});
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = [
+      if (lyrics.songwriters.isNotEmpty) '${tr('written_by')}: ${lyrics.songwriters.join(', ')}',
+      '${tr('lyrics_from')} ${lyrics.credit ?? lyrics.source}',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 30),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [for (final l in lines) Text(l, style: TextStyle(color: Colors.white.withAlpha(120), fontSize: 13, fontWeight: FontWeight.w600))],
+      ),
+    );
+  }
+}
+
+/// Three dots that fill one by one through a break, breathing a little.
 class _Dots extends StatelessWidget {
   final double progress;
 
@@ -189,25 +375,178 @@ class _Dots extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = progress.clamp(0.0, 1.0).toDouble();
+    final breathe = 1 + 0.12 * (1 - ((p * 6) % 1 - 0.5).abs() * 2);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 18),
-      child: Row(
-        children: [
-          for (var i = 0; i < 3; i++)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withAlpha((((p * 3 - i).clamp(0.0, 1.0).toDouble()) * 200 + 55).round()),
+      child: Transform.scale(
+        scale: p > 0.92 ? 1 - (p - 0.92) * 6 : breathe,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withAlpha(((p * 3 - i).clamp(0.0, 1.0).toDouble() * 200 + 55).round()),
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
+}
+
+class _ToolButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _ToolButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withAlpha(36),
+      shape: const CircleBorder(),
+      child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: const EdgeInsets.all(8), child: Icon(icon, size: 20, color: Colors.white))),
+    );
+  }
+}
+
+/// Languages lyrics can be translated into.
+const lyricLanguages = {
+  'vi': 'Tiếng Việt',
+  'en': 'English',
+  'ja': '日本語',
+  'ko': '한국어',
+  'zh-CN': '中文 (简体)',
+  'zh-TW': '中文 (繁體)',
+  'th': 'ไทย',
+  'id': 'Bahasa Indonesia',
+  'es': 'Español',
+  'fr': 'Français',
+  'de': 'Deutsch',
+  'pt': 'Português',
+  'ru': 'Русский',
+  'it': 'Italiano',
+  'hi': 'हिन्दी',
+};
+
+/// The lyrics' options: source, translation, romanization, timing.
+void showLyricsOptions(BuildContext context) {
+  final p = PlayerController.instance;
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xEE1C1830),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheet) => ListenableBuilder(
+      listenable: Listenable.merge([p, Settings.instance]),
+      builder: (context, _) {
+        final s = Settings.instance;
+        final off = p.lyricsOffset;
+        Widget nudge(String label, int ms) => Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24), padding: const EdgeInsets.symmetric(vertical: 10)),
+                  onPressed: () => p.nudgeLyrics(ms),
+                  child: Text(label),
+                ),
+              ),
+            );
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          maxChildSize: 0.92,
+          builder: (context, scroll) => ListView(
+            controller: scroll,
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+                child: Text(tr('lyrics'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+                child: Text(tr('lyrics_source').toUpperCase(), style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              ),
+              for (final l in p.lyricSources)
+                ListTile(
+                  dense: true,
+                  title: Text(l.source, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                  subtitle: Text(l.kindLabel, style: const TextStyle(color: Colors.white54)),
+                  trailing: identical(l, p.lyrics) ? const Icon(Icons.check_rounded, color: Color(0xFFB39DFF)) : null,
+                  onTap: () => p.chooseLyrics(l),
+                ),
+              const Divider(color: Colors.white12),
+              SwitchListTile.adaptive(
+                title: Text(tr('translate_lyrics')),
+                value: s.translateLyrics,
+                activeTrackColor: const Color(0xFF8B6CFF),
+                onChanged: (v) {
+                  s.update((s) => s.translateLyrics = v);
+                  p.refreshLyricExtras();
+                },
+              ),
+              if (s.translateLyrics)
+                ListTile(
+                  title: Text(tr('translate_to')),
+                  trailing: DropdownButton<String>(
+                    value: lyricLanguages.containsKey(s.translateTo) ? s.translateTo : null,
+                    hint: Text(s.translateTo),
+                    dropdownColor: const Color(0xFF2A2540),
+                    underline: const SizedBox(),
+                    items: [for (final e in lyricLanguages.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      s.update((s) => s.translateTo = v);
+                      p.refreshLyricExtras();
+                    },
+                  ),
+                ),
+              SwitchListTile.adaptive(
+                title: Text(tr('romanize_lyrics')),
+                subtitle: Text(tr('romanize_desc'), style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+                value: s.romanizeLyrics,
+                activeTrackColor: const Color(0xFF8B6CFF),
+                onChanged: (v) {
+                  s.update((s) => s.romanizeLyrics = v);
+                  p.refreshLyricExtras();
+                },
+              ),
+              const Divider(color: Colors.white12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Row(children: [
+                  Text(tr('lyrics_timing'), style: const TextStyle(fontSize: 16)),
+                  const Spacer(),
+                  Text('${off >= 0 ? '+' : ''}${(off / 1000).toStringAsFixed(1)} s', style: const TextStyle(color: Colors.white70)),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 17),
+                child: Row(children: [
+                  nudge('−0.5', -500),
+                  nudge('−0.1', -100),
+                  nudge('0', 0),
+                  nudge('+0.1', 100),
+                  nudge('+0.5', 500),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: Text(tr('lyrics_timing_desc'), style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }

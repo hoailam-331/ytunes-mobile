@@ -339,6 +339,27 @@ class YtMusic {
     );
   }
 
+  /// YouTube Music's own (plain) lyrics for a song, from its Lyrics tab.
+  Future<String?> lyrics(String videoId) async {
+    final watch = await call('next', {'videoId': videoId}, auth: false);
+    String? id;
+    for (final t in list(watch, ['contents', 'singleColumnMusicWatchNextResultsRenderer', 'tabbedRenderer', 'watchNextTabbedResultsRenderer', 'tabs'])) {
+      final b = str(t, ['tabRenderer', 'endpoint', 'browseEndpoint', 'browseId']);
+      if (b != null && b.startsWith('MPLY')) id = b;
+    }
+    if (id == null) return null;
+    final page = await call('browse', {'browseId': id}, auth: false);
+    final b = StringBuffer();
+    for (final sct in list(page, ['contents', 'sectionListRenderer', 'contents'])) {
+      for (final r in list(sct, ['musicDescriptionShelfRenderer', 'description', 'runs'])) {
+        final t = str(r, ['text']);
+        if (t != null) b.write(t);
+      }
+    }
+    final text = b.toString();
+    return text.trim().isEmpty ? null : text;
+  }
+
   // ---------------------------------------------------------------- account
 
   /// The signed-in account's name and photo.

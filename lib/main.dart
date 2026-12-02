@@ -26,6 +26,7 @@ Future<void> main() async {
     androidNotificationOngoing: true,
   );
   await Store.instance.load();
+  Settings.instance.translateTo = locale.languageCode;
   await Settings.instance.load();
   await Account.instance.load();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(

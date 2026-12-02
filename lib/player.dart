@@ -118,6 +118,79 @@ class PlayerController extends ChangeNotifier {
   Lyrics lyrics = const Lyrics();
   bool lyricsLoading = false;
 
+  /// Every source's lyrics for the song playing; [lyrics] is one of them.
+  List<Lyrics> lyricSources = const [];
+
+  /// Machine translations and romanizations of [lyrics]' lines (or plain lines).
+  List<String?> lyricTranslations = const [];
+  List<String?> lyricRomanizations = const [];
+
+  /// This song's lyric timing offset, in ms.
+  int get lyricsOffset => current == null ? 0 : (Settings.instance.lyricOffsets[current!.id] ?? 0);
+
+  void nudgeLyrics(int ms) {
+    final t = current;
+    if (t == null) return;
+    Settings.instance.update((s) {
+      final v = (s.lyricOffsets[t.id] ?? 0) + ms;
+      if (v == 0 || ms == 0) {
+        s.lyricOffsets.remove(t.id);
+      } else {
+        s.lyricOffsets[t.id] = v;
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Shows [l]'s lyrics and keeps that choice for this song.
+  void chooseLyrics(Lyrics l) {
+    final t = current;
+    if (t == null) return;
+    Settings.instance.update((s) => s.lyricPins[t.id] = '${l.source}/${l.kindLabel}');
+    _showLyrics(l, _load);
+  }
+
+  void _showLyrics(Lyrics l, int load) {
+    lyrics = l;
+    lyricTranslations = const [];
+    lyricRomanizations = const [];
+    notifyListeners();
+    _lyricExtras(l, load);
+  }
+
+  /// Translations and romanizations of the lines, when Settings asks for them.
+  Future<void> _lyricExtras(Lyrics l, int load) async {
+    final s = Settings.instance;
+    final t = current;
+    if (t == null || l.isEmpty || (!s.translateLyrics && !s.romanizeLyrics)) return;
+    final lines = l.synced ? l.lines.map((x) => x.text).toList() : (l.plain ?? '').split('\n');
+    final key = '${t.id}/${l.source}/${l.kindLabel}';
+    final idx = <int>[];
+    final texts = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].trim().isNotEmpty) {
+        idx.add(i);
+        texts.add(lines[i]);
+      }
+    }
+    final (tr, ro) = await LyricsTranslator.instance.extras(key, texts, l.language, s.translateTo, translate: s.translateLyrics, romanize: s.romanizeLyrics);
+    if (load != _load || !identical(lyrics, l)) return;
+    final outT = List<String?>.filled(lines.length, null);
+    final outR = List<String?>.filled(lines.length, null);
+    for (var k = 0; k < idx.length; k++) {
+      outT[idx[k]] = tr[k];
+      outR[idx[k]] = ro[k];
+    }
+    lyricTranslations = outT;
+    lyricRomanizations = outR;
+    notifyListeners();
+  }
+
+  /// Settings for lyrics changed: ask again.
+  void refreshLyricExtras() {
+    if (!lyrics.isEmpty) _showLyrics(lyrics, _load);
+  }
+
   /// Keep playing songs like the last one when the queue runs out.
   bool autoplay = true;
 
@@ -245,6 +318,9 @@ class PlayerController extends ChangeNotifier {
     loading = true;
     error = null;
     lyrics = const Lyrics();
+    lyricSources = const [];
+    lyricTranslations = const [];
+    lyricRomanizations = const [];
     notifyListeners();
     final t = queue[i];
     Store.instance.played(t);
@@ -277,11 +353,14 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _fetchLyrics(Track t, int load) async {
     lyricsLoading = true;
-    final l = await LyricsApi.instance.find(t);
+    LyricsApi.instance.netease = Settings.instance.neteaseLyrics;
+    final all = await LyricsApi.instance.findAll(t);
     if (load != _load) return;
-    lyrics = l;
+    lyricSources = all;
     lyricsLoading = false;
-    notifyListeners();
+    final pin = Settings.instance.lyricPins[t.id];
+    final picked = all.where((l) => '${l.source}/${l.kindLabel}' == pin).firstOrNull ?? (all.isEmpty ? const Lyrics() : all.first);
+    _showLyrics(picked, load);
   }
 
   @override
