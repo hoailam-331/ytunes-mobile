@@ -39,7 +39,12 @@ jobs:
           dart run flutter_launcher_icons
 
       - name: Build the APK
-        run: flutter build apk --release
+        run: |
+          # flutter_inappwebview_android still asks for the old ProGuard file, which
+          # current Android Gradle refuses.
+          find "$HOME/.pub-cache/hosted" -path '*flutter_inappwebview_android*/android/build.gradle' \
+            -exec sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" {} +
+          flutter build apk --release
 
       - name: Name it
         run: |
