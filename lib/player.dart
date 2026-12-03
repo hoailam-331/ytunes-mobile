@@ -17,6 +17,7 @@ import 'api/ytmusic.dart';
 import 'downloads.dart';
 import 'settings.dart';
 import 'store.dart';
+import 'theme.dart';
 
 class PlayerController extends ChangeNotifier {
   PlayerController._() {
@@ -180,6 +181,7 @@ class PlayerController extends ChangeNotifier {
     try {
       await player.setSkipSilenceEnabled(s.skipSilence);
     } catch (_) {}
+    await applyEq();
     _wake(player.playing);
     notifyListeners();
   }
@@ -229,7 +231,32 @@ class PlayerController extends ChangeNotifier {
   List<Track> _allowed(List<Track> tracks) => Settings.instance.hideExplicit ? tracks.where((t) => !t.explicit).toList() : tracks;
   static final PlayerController instance = PlayerController._();
 
-  final AudioPlayer player = AudioPlayer();
+  /// Android's equalizer and loudness boost, in the player's audio pipeline.
+  final AndroidEqualizer equalizer = AndroidEqualizer();
+  final AndroidLoudnessEnhancer loudness = AndroidLoudnessEnhancer();
+  late final AudioPlayer player = AudioPlayer(
+    audioPipeline: AudioPipeline(androidAudioEffects: Platform.isAndroid ? [equalizer, loudness] : const []),
+  );
+
+  /// The equalizer's bands (Android), once the player has made them.
+  AndroidEqualizerParameters? eqParams;
+
+  Future<void> applyEq() async {
+    if (!Platform.isAndroid) return;
+    final s = Settings.instance;
+    try {
+      await equalizer.setEnabled(s.eqOn);
+      await loudness.setEnabled(s.eqOn && s.loudness > 0);
+      await loudness.setTargetGain(s.loudness);
+      eqParams ??= await equalizer.parameters.timeout(const Duration(seconds: 4));
+      final p = eqParams!;
+      for (var i = 0; i < p.bands.length; i++) {
+        final g = i < s.eqGains.length ? s.eqGains[i] : 0.0;
+        await p.bands[i].setGain(g.clamp(p.minDecibels, p.maxDecibels).toDouble());
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
   late final StreamSubscription<PlayerState> _sub;
 
   final List<Track> queue = [];
@@ -445,6 +472,7 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
     final t = queue[i];
     Store.instance.played(t);
+    Look.instance.coverChanged(t.art(226) ?? t.thumb);
     if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
     _fetchLyrics(t, load);
     _fetchSkips(t.id, load);
@@ -472,6 +500,7 @@ class PlayerController extends ChangeNotifier {
       if (load != _load) return;
       loading = false;
       notifyListeners();
+      if (Platform.isAndroid && Settings.instance.eqOn) applyEq();
       await player.play();
     } catch (e) {
       if (load != _load) return;

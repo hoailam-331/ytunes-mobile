@@ -61,9 +61,9 @@ class MiniPlayer extends StatelessWidget {
                       builder: (context, snap) {
                         final playing = snap.data?.playing ?? false;
                         if (p.loading) {
-                          return const Padding(
+                          return Padding(
                             padding: EdgeInsets.all(13),
-                            child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)),
+                            child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Brand.text)),
                           );
                         }
                         return IconButton(

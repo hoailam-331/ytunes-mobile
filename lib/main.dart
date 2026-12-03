@@ -31,11 +31,9 @@ Future<void> main() async {
   await Settings.instance.load();
   await Account.instance.load();
   await Downloads.instance.load();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: Colors.transparent,
-  ));
+  await Lang.instance.use(Lang.resolve(Settings.instance.language, locale));
+  if (Settings.instance.language.isNotEmpty) YtMusic.instance.hl = Lang.instance.short;
+  Look.instance.refresh();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   PlayerController.instance.applySettings();
   if (Account.instance.signedIn) afterSignIn();
@@ -43,15 +41,93 @@ Future<void> main() async {
   runApp(const YtunesApp());
 }
 
-class YtunesApp extends StatelessWidget {
+class YtunesApp extends StatefulWidget {
   const YtunesApp({super.key});
 
   @override
+  State<YtunesApp> createState() => _YtunesAppState();
+}
+
+/// Follows the theme, light or dark, the language and the text size: a change repaints
+/// every screen in place, without losing where you are.
+class _YtunesAppState extends State<YtunesApp> with WidgetsBindingObserver {
+  String _look = '';
+  String _lang = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _look = _lookKey();
+    _lang = Settings.instance.language;
+    Settings.instance.addListener(_settings);
+    Look.instance.addListener(_repaint);
+    Lang.instance.addListener(_repaint);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    Settings.instance.removeListener(_settings);
+    Look.instance.removeListener(_repaint);
+    Lang.instance.removeListener(_repaint);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => Look.instance.refresh();
+
+  String _lookKey() {
+    final s = Settings.instance;
+    return '${s.themeId}|${s.appearance}|${s.accentOverride}|${s.font}|${s.textScale}';
+  }
+
+  void _settings() {
+    final k = _lookKey();
+    if (k != _look) {
+      _look = k;
+      Look.instance.refresh();
+    }
+    final l = Settings.instance.language;
+    if (l != _lang) {
+      _lang = l;
+      final code = Lang.resolve(l, WidgetsBinding.instance.platformDispatcher.locale);
+      Lang.instance.use(code);
+      YtMusic.instance.hl = Lang.instance.short;
+    }
+  }
+
+  void _repaint() {
+    if (!mounted) return;
+    setState(() {});
+    void mark(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(mark);
+    }
+
+    (context as Element).visitChildren(mark);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final light = Brand.light;
+    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+      statusBarBrightness: light ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+    ));
     return MaterialApp(
       title: 'Ytunes',
       debugShowCheckedModeBanner: false,
       theme: ytunesTheme(),
+      builder: (context, child) => Directionality(
+        textDirection: Lang.instance.rtl ? TextDirection.rtl : TextDirection.ltr,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(Settings.instance.textScale)),
+          child: child ?? const SizedBox(),
+        ),
+      ),
       home: const Splash(next: Shell()),
     );
   }

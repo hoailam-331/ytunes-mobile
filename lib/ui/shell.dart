@@ -97,7 +97,7 @@ class _ShellState extends State<Shell> {
                         child: SizedBox(
                           width: 62,
                           height: 62,
-                          child: Icon(Icons.search_rounded, size: 28, color: _tab == 3 ? Brand.accentText : Colors.white),
+                          child: Icon(Icons.search_rounded, size: 28, color: _tab == 3 ? Brand.accentText : Brand.text),
                         ),
                       ),
                     ),
@@ -133,14 +133,14 @@ class _TabButton extends StatelessWidget {
           height: 52,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(26),
-            color: on ? Colors.white.withAlpha(34) : Colors.transparent,
+            color: on ? Brand.fill : Colors.transparent,
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: on ? Brand.accentText : Colors.white, size: 24),
+              Icon(icon, color: on ? Brand.accentText : Brand.text, size: 24),
               const SizedBox(height: 2),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: on ? Brand.accentText : Colors.white)),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: on ? Brand.accentText : Brand.text)),
             ],
           ),
         ),

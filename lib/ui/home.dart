@@ -151,10 +151,10 @@ class _FeedScreenState extends State<FeedScreen> {
                                   padding: const EdgeInsets.symmetric(horizontal: 14),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
-                                    color: _chip == m.params ? Colors.white : Brand.fill,
+                                    color: _chip == m.params ? Brand.text : Brand.fill,
                                     borderRadius: BorderRadius.circular(18),
                                   ),
-                                  child: Text(m.title, style: TextStyle(fontWeight: FontWeight.w600, color: _chip == m.params ? Colors.black : Colors.white)),
+                                  child: Text(m.title, style: TextStyle(fontWeight: FontWeight.w600, color: _chip == m.params ? Brand.background : Brand.text)),
                                 ),
                               ),
                             ),

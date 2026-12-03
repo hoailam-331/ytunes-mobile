@@ -1,10 +1,144 @@
-// The app's words in Vietnamese or English, by the phone's language.
+// The app's words in 21 languages, the desktop Ytunes' own: English and Vietnamese
+// here, the others from assets/i18n (generated from the desktop app's translations by
+// tool/gen_i18n.py), with any word it doesn't have translated on the phone once and kept.
 
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
 
-bool _vi = false;
+/// The languages, by the desktop app's folder names.
+const appLanguages = ['en-US', 'vi-VN', 'ar', 'de-DE', 'es-ES', 'fr-FR', 'hi-IN', 'id-ID', 'it-IT', 'ja-JP', 'ko-KR', 'nl-NL', 'pl-PL', 'pt-BR', 'pt-PT', 'ru-RU', 'th-TH', 'tr-TR', 'uk-UA', 'zh-CN', 'zh-TW'];
 
-void setLanguage(Locale l) => _vi = l.languageCode == 'vi';
+const languageNames = {
+  'en-US': 'English',
+  'vi-VN': 'Tiếng Việt',
+  'ar': 'العربية',
+  'de-DE': 'Deutsch',
+  'es-ES': 'Español',
+  'fr-FR': 'Français',
+  'hi-IN': 'हिन्दी',
+  'id-ID': 'Bahasa Indonesia',
+  'it-IT': 'Italiano',
+  'ja-JP': '日本語',
+  'ko-KR': '한국어',
+  'nl-NL': 'Nederlands',
+  'pl-PL': 'Polski',
+  'pt-BR': 'Português (Brasil)',
+  'pt-PT': 'Português (Portugal)',
+  'ru-RU': 'Русский',
+  'th-TH': 'ไทย',
+  'tr-TR': 'Türkçe',
+  'uk-UA': 'Українська',
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文',
+};
+
+/// The language in use, and its words.
+class Lang extends ChangeNotifier {
+  Lang._();
+  static final Lang instance = Lang._();
+
+  String code = 'en-US';
+  Map<String, String> _words = const {};
+
+  bool get vi => code == 'vi-VN';
+  bool get rtl => code == 'ar';
+
+  /// The language for [pick] ('' follows the phone's [locale]).
+  static String resolve(String pick, Locale locale) {
+    if (pick.isNotEmpty && appLanguages.contains(pick)) return pick;
+    final full = '${locale.languageCode}-${locale.countryCode ?? ''}';
+    if (appLanguages.contains(full)) return full;
+    if (locale.languageCode == 'zh') return (locale.scriptCode == 'Hant' || locale.countryCode == 'TW' || locale.countryCode == 'HK') ? 'zh-TW' : 'zh-CN';
+    if (locale.languageCode == 'pt') return locale.countryCode == 'BR' ? 'pt-BR' : 'pt-PT';
+    for (final l in appLanguages) {
+      if (l.split('-').first == locale.languageCode) return l;
+    }
+    return 'en-US';
+  }
+
+  /// The code Google Translate and YouTube know it by.
+  String get short => switch (code) { 'zh-CN' || 'zh-TW' || 'pt-BR' || 'pt-PT' => code, _ => code.split('-').first };
+
+  Future<void> use(String c) async {
+    code = c;
+    _words = const {};
+    if (c != 'en-US' && c != 'vi-VN') {
+      final words = <String, String>{};
+      try {
+        final j = jsonDecode(await rootBundle.loadString('assets/i18n/$c.json')) as Map;
+        j.forEach((k, v) => words['$k'] = '$v');
+      } catch (_) {}
+      File? cache;
+      try {
+        cache = File('${(await getApplicationSupportDirectory()).path}/words-$c.json');
+        if (await cache.exists()) {
+          final j = jsonDecode(await cache.readAsString()) as Map;
+          j.forEach((k, v) => words.putIfAbsent('$k', () => '$v'));
+        }
+      } catch (_) {}
+      _words = words;
+      notifyListeners();
+      _translateMissing(c, cache);
+    }
+    notifyListeners();
+  }
+
+  /// Words the desktop app doesn't have: translated from English once, then kept.
+  Future<void> _translateMissing(String c, File? cache) async {
+    final missing = _strings.keys.where((k) => !_words.containsKey(k)).toList();
+    if (missing.isEmpty) return;
+    final got = <String, String>{};
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      for (var i = 0; i < missing.length; i += 40) {
+        final keys = missing.sublist(i, i + 40 > missing.length ? missing.length : i + 40);
+        final text = keys.map((k) => _strings[k]![0].replaceAll('\n', ' ')).join('\n');
+        final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {'client': 'gtx', 'sl': 'en', 'tl': short, 'dt': 't'});
+        final req = await http.postUrl(uri);
+        req.headers.set(HttpHeaders.contentTypeHeader, 'application/x-www-form-urlencoded;charset=utf-8');
+        req.add(utf8.encode('q=${Uri.encodeQueryComponent(text)}'));
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        final body = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode != 200) break;
+        final v = jsonDecode(body);
+        final b = StringBuffer();
+        for (final part in (v is List && v.isNotEmpty && v[0] is List) ? v[0] as List : const []) {
+          if (part is List && part.isNotEmpty && part[0] is String) b.write(part[0]);
+        }
+        final lines = b.toString().split('\n');
+        if (lines.length != keys.length) continue;
+        for (var k = 0; k < keys.length; k++) {
+          if (lines[k].trim().isNotEmpty) got[keys[k]] = lines[k].trim();
+        }
+      }
+    } catch (_) {
+    } finally {
+      http.close();
+    }
+    if (got.isEmpty || code != c) return;
+    _words = {..._words, ...got};
+    try {
+      final old = cache != null && await cache.exists() ? jsonDecode(await cache.readAsString()) as Map : const {};
+      await cache?.writeAsString(jsonEncode({...old, ...got}));
+    } catch (_) {}
+    notifyListeners();
+  }
+}
+
+void setLanguage(Locale l) => Lang.instance.code = Lang.resolve('', l);
+
+String tr(String key) {
+  final e = _strings[key];
+  if (e == null) return key;
+  final lang = Lang.instance;
+  if (lang.code == 'vi-VN') return e[1];
+  if (lang.code == 'en-US') return e[0];
+  return lang._words[key] ?? e[0];
+}
 
 const _strings = <String, List<String>>{
   // key: [English, Vietnamese]
@@ -145,11 +279,35 @@ const _strings = <String, List<String>>{
   'recently_added': ['Recently Played', 'Mới nghe gần đây'],
   'see_all': ['See All', 'Xem tất cả'],
   'listen_again': ['Listen Again', 'Nghe lại'],
+  'theme': ['Theme', 'Chủ đề'],
+  'themes_desc': ['The desktop Ytunes\' 34 themes: colours, Now Playing background, lyrics and font.', '34 chủ đề của Ytunes máy tính: màu sắc, nền màn hình đang phát, kiểu lời và phông chữ.'],
+  'language': ['Language', 'Ngôn ngữ'],
+  'language_phone': ['Same as the phone', 'Theo điện thoại'],
+  'equalizer': ['Equalizer', 'Bộ chỉnh âm (EQ)'],
+  'eq_on': ['Equalizer on', 'Bật bộ chỉnh âm'],
+  'eq_android_only': ['iPhone doesn\'t let apps change the sound of what they play this way yet; the equalizer works on Android.', 'iPhone chưa cho app chỉnh âm theo cách này; bộ chỉnh âm hoạt động trên Android.'],
+  'loudness': ['Loudness boost', 'Tăng âm lượng'],
+  'presets': ['Presets', 'Mẫu có sẵn'],
+  'eq_flat': ['Flat', 'Phẳng'],
+  'eq_bass': ['Bass Boost', 'Tăng bass'],
+  'eq_treble': ['Treble Boost', 'Tăng treble'],
+  'eq_vocal': ['Vocal', 'Giọng hát'],
+  'eq_rock': ['Rock', 'Rock'],
+  'eq_pop': ['Pop', 'Pop'],
+  'eq_electronic': ['Electronic', 'Điện tử'],
+  'eq_acoustic': ['Acoustic', 'Acoustic'],
+  'eq_night': ['Late Night', 'Nghe đêm'],
+  'dark': ['Dark', 'Tối'],
+  'light': ['Light', 'Sáng'],
+  'system': ['System', 'Theo hệ thống'],
+  'mode': ['Mode', 'Chế độ'],
+  'accent': ['Accent colour', 'Màu nhấn'],
+  'accent_theme': ['Theme\'s', 'Theo chủ đề'],
+  'font': ['Font', 'Phông chữ'],
+  'font_theme': ['Theme\'s', 'Theo chủ đề'],
+  'font_system': ['Phone\'s', 'Của điện thoại'],
+  'text_size': ['Text size', 'Cỡ chữ'],
+  'by': ['by', 'bởi'],
+  'in_use': ['In use', 'Đang dùng'],
 };
 
-/// The word for [key] in the phone's language.
-String tr(String key) {
-  final s = _strings[key];
-  if (s == null) return key;
-  return _vi ? s[1] : s[0];
-}

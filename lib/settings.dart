@@ -44,6 +44,22 @@ class Settings extends ChangeNotifier {
   /// Seconds to fade songs in and out (0: off).
   int crossfade = 0;
 
+  /// Look: theme id, 'dark' / 'light' / 'system', an accent of one's own, the font
+  /// ('' the theme's, 'system' the phone's) and the text size.
+  String themeId = 'ytunes';
+  String appearance = 'dark';
+  int? accentOverride;
+  String font = '';
+  double textScale = 1.0;
+
+  /// The app's language: '' follows the phone.
+  String language = '';
+
+  /// Equalizer (Android): on, the gain of each band in dB, and loudness boost in dB.
+  bool eqOn = false;
+  List<double> eqGains = const [];
+  double loudness = 0;
+
   /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
   double transparency = 0.5;
 
@@ -79,6 +95,15 @@ class Settings extends ChangeNotifier {
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
       sponsorBlock = j['sponsorBlock'] != false;
+      if (j['themeId'] is String) themeId = j['themeId'] as String;
+      if (j['appearance'] is String) appearance = j['appearance'] as String;
+      accentOverride = j['accentOverride'] is int ? j['accentOverride'] as int : null;
+      if (j['font'] is String) font = j['font'] as String;
+      textScale = (j['textScale'] is num ? (j['textScale'] as num).toDouble() : 1.0).clamp(0.8, 1.4).toDouble();
+      if (j['language'] is String) language = j['language'] as String;
+      eqOn = j['eqOn'] == true;
+      eqGains = [for (final g in (j['eqGains'] as List? ?? const [])) (g as num).toDouble()];
+      loudness = (j['loudness'] is num ? (j['loudness'] as num).toDouble() : 0.0).clamp(0.0, 12.0).toDouble();
       crossfade = (j['crossfade'] is int ? j['crossfade'] as int : 0).clamp(0, 12).toInt();
       transparency = (j['transparency'] is num ? (j['transparency'] as num).toDouble() : 0.5).clamp(0.0, 1.0).toDouble();
       translateLyrics = j['translateLyrics'] == true;
@@ -107,6 +132,15 @@ class Settings extends ChangeNotifier {
         'contentLanguage': contentLanguage,
         'transparency': transparency,
         'sponsorBlock': sponsorBlock,
+        'themeId': themeId,
+        'appearance': appearance,
+        'accentOverride': accentOverride,
+        'font': font,
+        'textScale': textScale,
+        'language': language,
+        'eqOn': eqOn,
+        'eqGains': eqGains,
+        'loudness': loudness,
         'crossfade': crossfade,
         'translateLyrics': translateLyrics,
         'translateTo': translateTo,

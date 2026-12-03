@@ -4,13 +4,14 @@ import '../api/account.dart';
 import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
+import 'appearance.dart';
 import 'login.dart';
 import '../downloads.dart';
 import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.5.0';
+const appVersion = '0.6.0';
 
 /// The round account picture at the top right of Home, New and Library; opens Settings.
 class AccountButton extends StatelessWidget {
@@ -29,7 +30,7 @@ class AccountButton extends StatelessWidget {
               : Container(
                   width: 36,
                   height: 36,
-                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
                   child: Icon(a.signedIn ? Icons.person_rounded : Icons.person_outline_rounded, size: 22, color: Brand.accentText),
                 ),
         );
@@ -48,14 +49,14 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0913),
+      backgroundColor: Brand.groupedBackground,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B0913),
+        backgroundColor: Brand.groupedBackground,
         title: Text(tr('settings'), style: const TextStyle(fontWeight: FontWeight.w700)),
         centerTitle: true,
         leading: const SizedBox(),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK', style: TextStyle(color: Brand.accentText, fontSize: 17, fontWeight: FontWeight.w600))),
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: Text('OK', style: TextStyle(color: Brand.accentText, fontSize: 17, fontWeight: FontWeight.w600))),
         ],
       ),
       body: ListenableBuilder(
@@ -71,19 +72,77 @@ class SettingsScreen extends StatelessWidget {
                   ListTile(
                     leading: a.photo != null ? Artwork(url: a.photo, size: 44, round: true) : const Icon(Icons.account_circle_rounded, size: 44),
                     title: Text(a.name ?? tr('signed_in'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(tr('signed_in'), style: const TextStyle(color: Brand.textDim)),
+                    subtitle: Text(tr('signed_in'), style: TextStyle(color: Brand.textDim)),
                   ),
                   _Action(label: tr('sign_out'), color: const Color(0xFFFF6B6B), onTap: a.signOut),
                 ] else ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text(tr('sign_in_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                    child: Text(tr('sign_in_desc'), style: TextStyle(color: Brand.textDim, fontSize: 13)),
                   ),
                   _Action(label: tr('sign_in'), onTap: () => openLogin(context)),
                   _Action(label: tr('sign_in_cookie'), onTap: () => openCookieSignIn(context)),
                 ],
               ]),
               _Group(title: tr('appearance'), children: [
+                ListTile(
+                  title: Text(tr('theme')),
+                  subtitle: Text(tr('themes_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(Look.instance.theme.name, style: TextStyle(color: Brand.textDim)),
+                    Icon(Icons.chevron_right_rounded, color: Brand.textDim),
+                  ]),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ThemePickerPage())),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                  child: Row(children: [
+                    Expanded(child: Text(tr('mode'), style: const TextStyle(fontSize: 16))),
+                    SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: [
+                        ButtonSegment(value: 'dark', label: Text(tr('dark'))),
+                        ButtonSegment(value: 'light', label: Text(tr('light'))),
+                        ButtonSegment(value: 'system', label: Text(tr('system'))),
+                      ],
+                      selected: {s.appearance},
+                      onSelectionChanged: (v) => s.update((s) => s.appearance = v.first),
+                    ),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Align(alignment: Alignment.centerLeft, child: Text(tr('accent'), style: const TextStyle(fontSize: 16))),
+                ),
+                const AccentPicker(),
+                ListTile(
+                  title: Text(tr('font')),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(
+                      fontChoices[s.font] == null ? s.font : (fontChoices[s.font]!.startsWith('font_') ? tr(fontChoices[s.font]!) : fontChoices[s.font]!),
+                      style: TextStyle(color: Brand.textDim),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: Brand.textDim),
+                  ]),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FontPickerPage())),
+                ),
+                _Slider(
+                  label: tr('text_size'),
+                  value: s.textScale,
+                  min: 0.8,
+                  max: 1.4,
+                  divisions: 12,
+                  show: '${(s.textScale * 100).round()}%',
+                  onChanged: (v) => s.update((s) => s.textScale = (v * 20).round() / 20),
+                ),
+                ListTile(
+                  title: Text(tr('language')),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(s.language.isEmpty ? tr('language_phone') : (languageNames[s.language] ?? s.language), style: TextStyle(color: Brand.textDim)),
+                    Icon(Icons.chevron_right_rounded, color: Brand.textDim),
+                  ]),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LanguagePage())),
+                ),
                 _Slider(
                   label: tr('transparency'),
                   value: s.transparency,
@@ -95,7 +154,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Text(tr('transparency_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                  child: Text(tr('transparency_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
                 ),
               ]),
               _Group(title: tr('playback'), children: [
@@ -131,7 +190,15 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text(tr('crossfade_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                  child: Text(tr('crossfade_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
+                ListTile(
+                  title: Text(tr('equalizer')),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(s.eqOn ? 'ON' : tr('sleep_off'), style: TextStyle(color: Brand.textDim)),
+                    Icon(Icons.chevron_right_rounded, color: Brand.textDim),
+                  ]),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EqualizerPage())),
                 ),
                 _Switch(label: tr('sponsorblock'), detail: tr('sponsorblock_desc'), value: s.sponsorBlock, onChanged: (v) => s.update((s) => s.sponsorBlock = v)),
                 _Switch(label: tr('keep_screen_on'), value: s.keepScreenOn, onChanged: (v) => s.update((s) => s.keepScreenOn = v)),
@@ -151,7 +218,7 @@ class SettingsScreen extends StatelessWidget {
                     trailing: DropdownButton<String>(
                       value: lyricLanguages.containsKey(s.translateTo) ? s.translateTo : null,
                       hint: Text(s.translateTo),
-                      dropdownColor: const Color(0xFF2A2540),
+                      dropdownColor: Brand.sheet,
                       underline: const SizedBox(),
                       items: [for (final e in lyricLanguages.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
                       onChanged: (v) {
@@ -183,7 +250,7 @@ class SettingsScreen extends StatelessWidget {
                   return _Group(title: tr('downloads'), children: [
                     ListTile(
                       title: Text(tr('storage_used')),
-                      trailing: Text('${Downloads.instance.done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(0)} MB', style: const TextStyle(color: Brand.textDim)),
+                      trailing: Text('${Downloads.instance.done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(0)} MB', style: TextStyle(color: Brand.textDim)),
                     ),
                     if (Downloads.instance.entries.isNotEmpty)
                       _Action(
@@ -193,7 +260,7 @@ class SettingsScreen extends StatelessWidget {
                           final ok = await showDialog<bool>(
                             context: context,
                             builder: (d) => AlertDialog(
-                              backgroundColor: const Color(0xFF1C1830),
+                              backgroundColor: Brand.sheet,
                               title: Text(tr('remove_all_downloads')),
                               actions: [
                                 TextButton(onPressed: () => Navigator.of(d).pop(false), child: Text(tr('cancel'))),
@@ -208,11 +275,11 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               _Group(title: tr('about'), children: [
-                ListTile(title: Text(tr('version')), trailing: const Text(appVersion, style: TextStyle(color: Brand.textDim))),
-                ListTile(title: Text(tr('source_code')), subtitle: const Text('github.com/hoailam-331/ytunes-mobile', style: TextStyle(color: Brand.textDim))),
+                ListTile(title: Text(tr('version')), trailing: Text(appVersion, style: TextStyle(color: Brand.textDim))),
+                ListTile(title: Text(tr('source_code')), subtitle: Text('github.com/hoailam-331/ytunes-mobile', style: TextStyle(color: Brand.textDim))),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                  child: Text(tr('about_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                  child: Text(tr('about_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
                 ),
               ]),
             ],
@@ -238,10 +305,10 @@ class _Group extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 16, bottom: 6),
-            child: Text(title.toUpperCase(), style: const TextStyle(color: Brand.textDim, fontSize: 12.5, letterSpacing: 0.4)),
+            child: Text(title.toUpperCase(), style: TextStyle(color: Brand.textDim, fontSize: 12.5, letterSpacing: 0.4)),
           ),
           Container(
-            decoration: BoxDecoration(color: const Color(0xFF1A1726), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(12)),
             clipBehavior: Clip.antiAlias,
             child: Material(type: MaterialType.transparency, child: Column(children: children)),
           ),
@@ -254,12 +321,12 @@ class _Group extends StatelessWidget {
 class _Action extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
-  final Color color;
+  final Color? color;
 
-  const _Action({required this.label, required this.onTap, this.color = Brand.accentText});
+  const _Action({required this.label, required this.onTap, this.color});
 
   @override
-  Widget build(BuildContext context) => ListTile(title: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w500)), onTap: onTap);
+  Widget build(BuildContext context) => ListTile(title: Text(label, style: TextStyle(color: color ?? Brand.accentText, fontWeight: FontWeight.w500)), onTap: onTap);
 }
 
 class _Switch extends StatelessWidget {
@@ -274,7 +341,7 @@ class _Switch extends StatelessWidget {
   Widget build(BuildContext context) {
     return SwitchListTile.adaptive(
       title: Text(label),
-      subtitle: detail == null ? null : Text(detail!, style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+      subtitle: detail == null ? null : Text(detail!, style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
       value: value,
       activeTrackColor: Brand.violet,
       onChanged: onChanged,
@@ -299,7 +366,7 @@ class _Slider extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
       child: Column(
         children: [
-          Row(children: [Expanded(child: Text(label, style: const TextStyle(fontSize: 16))), Text(show, style: const TextStyle(color: Brand.textDim))]),
+          Row(children: [Expanded(child: Text(label, style: const TextStyle(fontSize: 16))), Text(show, style: TextStyle(color: Brand.textDim))]),
           Slider(value: value.clamp(min, max).toDouble(), min: min, max: max, divisions: divisions, activeColor: Brand.violet, onChanged: onChanged),
         ],
       ),

@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import '../api/models.dart';
 import '../player.dart';
+import '../theme.dart';
 import '../settings.dart';
 import '../strings.dart';
 
@@ -169,7 +170,7 @@ class _LyricsViewState extends State<LyricsView> {
                 final key = _keys.putIfAbsent(i, () => GlobalKey());
                 final active = i == current || (line.parts.isNotEmpty && pos >= line.start && pos < line.end);
                 final distance = (i - current).abs();
-                final blur = active ? 0.0 : (distance * 0.8).clamp(0.0, 3.0).toDouble();
+                final blur = active ? 0.0 : (distance * Look.instance.theme.blurStep * 0.45).clamp(0.0, 4.0).toDouble();
                 Widget child;
                 if (line.instrumental) {
                   final f = active && line.dur > 0 ? ((pos - line.start) / line.dur).clamp(0.0, 1.0).toDouble() : (i < current ? 1.0 : 0.0);
@@ -239,8 +240,20 @@ class _LyricsViewState extends State<LyricsView> {
   }
 }
 
-const _lineStyle = TextStyle(fontSize: 31, height: 1.22, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: Colors.white);
-const _bgStyle = TextStyle(fontSize: 21, height: 1.25, fontWeight: FontWeight.w700, color: Colors.white);
+// The theme sets the font, its weight and size.
+TextStyle get _lineStyle {
+  final t = Look.instance.theme;
+  return TextStyle(
+    fontFamily: Look.instance.fontFamily,
+    fontSize: 31 * t.lyricScale,
+    height: 1.22,
+    fontWeight: t.bold ? FontWeight.w800 : FontWeight.w600,
+    letterSpacing: -0.4,
+    color: Colors.white,
+  );
+}
+
+TextStyle get _bgStyle => _lineStyle.copyWith(fontSize: 21 * Look.instance.theme.lyricScale, fontWeight: FontWeight.w700);
 
 /// One sung line: words lit as sung (or a sweep), background vocals, romanization and
 /// translation; a second singer's on the right.
@@ -257,7 +270,7 @@ class _Line extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final right = line.agent == 'v2';
+    final right = line.agent == 'v2' && Look.instance.theme.duet;
     final align = right ? CrossAxisAlignment.end : CrossAxisAlignment.start;
     final main = line.parts.where((p) => !p.bg).toList();
     final back = line.parts.where((p) => p.bg).toList();
@@ -265,7 +278,10 @@ class _Line extends StatelessWidget {
     // still lights word by word, row after row.
     final timed = main.isNotEmpty ? main : _spread(line, nextStart);
     final Widget words = _Words(parts: timed, pos: active ? pos : (past ? 1 << 40 : -1), style: _lineStyle, right: right);
-    final dim = active ? 1.0 : (past ? 0.34 : 0.44);
+    // The theme's dimming of lines not being sung (Apple Music's is deep).
+    final d = Look.instance.theme.dimAlpha;
+    final rest = (d >= 1 ? 0.55 : (0.18 + d * 0.65)).clamp(0.2, 0.6).toDouble();
+    final dim = active ? 1.0 : (past ? rest * 0.8 : rest * Look.instance.theme.upcomingAlpha.clamp(0.7, 1.0).toDouble());
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11),
       child: AnimatedScale(
@@ -379,11 +395,12 @@ class _Words extends StatelessWidget {
     }
     if (glow) {
       t = DecoratedBox(
-        decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.white.withAlpha((60 * (1 - (f - 0.5).abs() * 2)).round().clamp(0, 255)), blurRadius: 22)]),
+        decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.white.withAlpha((110 * Look.instance.theme.glow.clamp(0.15, 1.0) * (1 - (f - 0.5).abs() * 2)).round().clamp(0, 255)), blurRadius: 22)]),
         child: t,
       );
     }
-    final lift = f <= 0 ? 0.0 : (f >= 1 ? -2.0 : -2.0 * f);
+    final r = Look.instance.theme.rise;
+    final lift = f <= 0 ? 0.0 : (f >= 1 ? -r : -r * f);
     return Transform.translate(offset: Offset(0, lift), child: t);
   }
 }
@@ -487,7 +504,7 @@ void showLyricsOptions(BuildContext context) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: const Color(0xEE1C1830),
+    backgroundColor: Brand.sheet,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (sheet) => ListenableBuilder(
       listenable: Listenable.merge([p, Settings.instance]),
@@ -544,7 +561,7 @@ void showLyricsOptions(BuildContext context) {
                   trailing: DropdownButton<String>(
                     value: lyricLanguages.containsKey(s.translateTo) ? s.translateTo : null,
                     hint: Text(s.translateTo),
-                    dropdownColor: const Color(0xFF2A2540),
+                    dropdownColor: Brand.sheet,
                     underline: const SizedBox(),
                     items: [for (final e in lyricLanguages.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
                     onChanged: (v) {

@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+
 import '../palette.dart';
 
 class FlowingBackdrop extends StatefulWidget {
@@ -14,7 +16,10 @@ class FlowingBackdrop extends StatefulWidget {
   /// Moves while music plays; holds still when paused.
   final bool playing;
 
-  const FlowingBackdrop({super.key, required this.coverUrl, required this.playing});
+  /// How dark the scrim over it is, 0 to 1.
+  final double dim;
+
+  const FlowingBackdrop({super.key, required this.coverUrl, required this.playing, this.dim = 0.55});
 
   @override
   State<FlowingBackdrop> createState() => _FlowingBackdropState();
@@ -79,13 +84,17 @@ class _FlowingBackdropState extends State<FlowingBackdrop> with SingleTickerProv
             ),
           ),
         ),
-        // Keeps white text readable over bright covers.
-        const DecoratedBox(
+        // Keeps white text readable over bright covers; the theme says how dark.
+        DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x22000000), Color(0x44000000), Color(0x88000000)],
+              colors: [
+                Colors.black.withAlpha((widget.dim * 0.35 * 255).round()),
+                Colors.black.withAlpha((widget.dim * 0.6 * 255).round()),
+                Colors.black.withAlpha((widget.dim * 255).round().clamp(0, 230)),
+              ],
             ),
           ),
         ),
@@ -125,4 +134,75 @@ class _FlowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FlowPainter old) => old.t != t || old.colors != colors;
+}
+
+
+/// Now Playing's background as the theme has it: the cover's colours flowing
+/// (kawarp), the cover blurred still, the cover full-bleed, a solid colour, or the accent.
+class ThemedBackdrop extends StatelessWidget {
+  final String? coverUrl;
+  final String? bigCoverUrl;
+  final bool playing;
+
+  const ThemedBackdrop({super.key, required this.coverUrl, required this.bigCoverUrl, required this.playing});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Look.instance.theme;
+    final dim = t.npDim.clamp(0.15, 0.9).toDouble();
+    Widget scrim(double a) => DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black.withAlpha((a * 0.5 * 255).round()), Colors.black.withAlpha((a * 255).round().clamp(0, 235))],
+            ),
+          ),
+        );
+    switch (t.background) {
+      case 'cover_static':
+        return Stack(fit: StackFit.expand, children: [
+          const ColoredBox(color: Colors.black),
+          if (bigCoverUrl != null)
+            ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60, tileMode: TileMode.mirror),
+              child: Image.network(bigCoverUrl!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox()),
+            ),
+          scrim(dim),
+        ]);
+      case 'cover_fullbleed':
+        return Stack(fit: StackFit.expand, children: [
+          const ColoredBox(color: Colors.black),
+          if (bigCoverUrl != null)
+            Align(
+              alignment: Alignment.topCenter,
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white, Colors.white, Colors.transparent],
+                  stops: [0, 0.45, 0.85],
+                ).createShader(r),
+                child: Image.network(bigCoverUrl!, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox()),
+              ),
+            ),
+          scrim(dim),
+        ]);
+      case 'solid':
+        return ColoredBox(color: Color(t.solid ?? 0xFF000000));
+      case 'accent_gradient':
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color.lerp(Brand.violet, Colors.black, 0.35)!, Color(t.solid ?? 0xFF0C0A0E)],
+            ),
+          ),
+        );
+      default:
+        return FlowingBackdrop(coverUrl: coverUrl, playing: playing, dim: dim);
+    }
+  }
 }

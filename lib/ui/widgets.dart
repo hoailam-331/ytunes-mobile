@@ -65,7 +65,7 @@ void toast(BuildContext context, String text, {IconData icon = Icons.check_circl
   messenger?.hideCurrentSnackBar();
   messenger?.showSnackBar(SnackBar(
     behavior: SnackBarBehavior.floating,
-    backgroundColor: const Color(0xFF2A2540),
+    backgroundColor: Brand.sheet,
     margin: const EdgeInsets.fromLTRB(60, 0, 60, 150),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     duration: const Duration(milliseconds: 1400),
@@ -120,7 +120,7 @@ Future<String?> askText(BuildContext context, String title, {String initial = ''
   return showDialog<String>(
     context: context,
     builder: (d) => AlertDialog(
-      backgroundColor: const Color(0xFF1C1830),
+      backgroundColor: Brand.sheet,
       title: Text(title),
       content: TextField(controller: input, autofocus: true, decoration: InputDecoration(hintText: tr('playlist_name'))),
       actions: [
@@ -145,7 +145,7 @@ Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: const Color(0xFF1C1830),
+    backgroundColor: Brand.sheet,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (sheet) => DraggableScrollableSheet(
       expand: false,
@@ -167,9 +167,9 @@ Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(color: Brand.fill, borderRadius: BorderRadius.circular(6)),
-                  child: const Icon(Icons.add_rounded, color: Brand.accentText),
+                  child: Icon(Icons.add_rounded, color: Brand.accentText),
                 ),
-                title: Text(tr('new_playlist'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                title: Text(tr('new_playlist'), style: TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
                 onTap: () async {
                   final name = await askText(context, tr('new_playlist'), action: 'create');
                   if (name == null || !context.mounted) return;
@@ -182,7 +182,7 @@ Future<void> showAddToPlaylist(BuildContext context, List<Track> tracks) async {
                 ListTile(
                   leading: Artwork(url: c.thumb, size: 48, radius: 6),
                   title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(c.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+                  subtitle: Text(c.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim)),
                   onTap: () {
                     Navigator.of(sheet).pop();
                     attempt(context, () => YtMusic.instance.addToPlaylist(c.id, ids), done: '${tr('added_to')} ${c.title}');
@@ -201,12 +201,12 @@ void showSleepTimer(BuildContext context) {
   final p = PlayerController.instance;
   showModalBottomSheet(
     context: context,
-    backgroundColor: const Color(0xFF1C1830),
+    backgroundColor: Brand.sheet,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (sheet) {
       Widget item(String label, VoidCallback onTap, {bool on = false}) => ListTile(
             title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-            trailing: on ? const Icon(Icons.check_rounded, color: Brand.accentText) : null,
+            trailing: on ? Icon(Icons.check_rounded, color: Brand.accentText) : null,
             onTap: () {
               Navigator.of(sheet).pop();
               onTap();
@@ -222,7 +222,7 @@ void showSleepTimer(BuildContext context) {
               child: Row(children: [
                 Text(tr('sleep_timer'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                 const Spacer(),
-                if (at != null) Text('${tr('sleep_in')} ${formatDuration(at.difference(DateTime.now()))}', style: const TextStyle(color: Brand.textDim)),
+                if (at != null) Text('${tr('sleep_in')} ${formatDuration(at.difference(DateTime.now()))}', style: TextStyle(color: Brand.textDim)),
               ]),
             ),
             item(tr('sleep_off'), () => p.setSleepTimer(null), on: at == null && !p.sleepAfterSong),
@@ -246,10 +246,10 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: const Color(0xFF1C1830),
+    backgroundColor: Brand.sheet,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (sheet) {
-      Widget item(IconData icon, String label, VoidCallback onTap, {Color color = Colors.white}) => ListTile(
+      Widget item(IconData icon, String label, VoidCallback onTap, {Color? color}) => ListTile(
             dense: true,
             leading: Icon(icon, color: color),
             title: Text(label, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5, color: color)),
@@ -264,13 +264,13 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 10),
-              Container(width: 36, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3))),
+              Container(width: 36, height: 5, decoration: BoxDecoration(color: Brand.divider, borderRadius: BorderRadius.circular(3))),
               ListTile(
                 leading: Artwork(url: t.thumb, size: 48, radius: 6),
                 title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim)),
+                subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim)),
               ),
-              const Divider(color: Brand.divider, height: 1),
+              Divider(color: Brand.divider, height: 1),
               if (!nowPlaying) ...[
                 item(Icons.playlist_play_rounded, tr('play_next'), () {
                   p.addNext(t);
@@ -315,7 +315,7 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
   );
 }
 
-Widget _downloadItem(Track t, Widget Function(IconData, String, VoidCallback, {Color color}) item) {
+Widget _downloadItem(Track t, Widget Function(IconData, String, VoidCallback, {Color? color}) item) {
   final d = Downloads.instance;
   final e = d.of(t.id);
   if (e == null || e.state == DownloadState.failed) return item(Icons.download_rounded, tr('download'), () => d.download([t]));
@@ -337,7 +337,7 @@ class DownloadMark extends StatelessWidget {
         final e = Downloads.instance.of(id);
         if (e == null || e.state == DownloadState.failed) return const SizedBox.shrink();
         if (e.state == DownloadState.done) {
-          return const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.arrow_circle_down_rounded, size: 14, color: Brand.textDim));
+          return Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.arrow_circle_down_rounded, size: 14, color: Brand.textDim));
         }
         return Padding(
           padding: const EdgeInsets.only(right: 5),
@@ -399,14 +399,14 @@ class TrackTile extends StatelessWidget {
                   SizedBox(
                     width: 26,
                     child: playing
-                        ? const Icon(Icons.graphic_eq_rounded, color: Brand.accentText, size: 18)
-                        : Text('${number ?? index + 1}', style: const TextStyle(color: Brand.textDim, fontSize: 15)),
+                        ? Icon(Icons.graphic_eq_rounded, color: Brand.accentText, size: 18)
+                        : Text('${number ?? index + 1}', style: TextStyle(color: Brand.textDim, fontSize: 15)),
                   ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
                     child: Row(
                       children: [
                         Expanded(
@@ -417,24 +417,24 @@ class TrackTile extends StatelessWidget {
                                 track.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: playing ? Brand.accentText : Colors.white),
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: playing ? Brand.accentText : Brand.text),
                               ),
                               if (true) ...[
                                 const SizedBox(height: 2),
                                 Row(children: [
                                   DownloadMark(id: track.id),
                                   if (track.explicit) const ExplicitBadge(),
-                                  Expanded(child: Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5))),
+                                  Expanded(child: Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim, fontSize: 13.5))),
                                 ]),
                               ],
                             ],
                           ),
                         ),
                         if (!showArt && track.seconds != null)
-                          Text(formatDuration(Duration(seconds: track.seconds!)), style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                          Text(formatDuration(Duration(seconds: track.seconds!)), style: TextStyle(color: Brand.textDim, fontSize: 13)),
                         IconButton(
                           visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70),
+                          icon: Icon(Icons.more_horiz_rounded, color: Brand.textDim),
                           onPressed: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved),
                         ),
                       ],
@@ -491,7 +491,7 @@ class CardTile extends StatelessWidget {
             const SizedBox(height: 8),
             Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: card.round ? TextAlign.center : TextAlign.start, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
             const SizedBox(height: 2),
-            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim, fontSize: 13)),
           ],
         ),
       ),
@@ -573,7 +573,7 @@ class CardRow extends StatelessWidget {
             Expanded(
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
                 child: Row(
                   children: [
                     Expanded(
@@ -583,14 +583,14 @@ class CardRow extends StatelessWidget {
                           Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
                           if (card.subtitle.isNotEmpty) ...[
                             const SizedBox(height: 2),
-                            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5)),
+                            Text(card.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim, fontSize: 13.5)),
                           ],
                         ],
                       ),
                     ),
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(right: 12),
-                      child: Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                      child: Icon(Icons.chevron_right_rounded, color: Brand.textDim),
                     ),
                   ],
                 ),
@@ -619,7 +619,7 @@ class SectionHeader extends StatelessWidget {
         child: Row(
           children: [
             Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.3))),
-            if (onTap != null) const Icon(Icons.chevron_right_rounded, color: Colors.white54, size: 26),
+            if (onTap != null) Icon(Icons.chevron_right_rounded, color: Brand.textDim, size: 26),
           ],
         ),
       ),
@@ -722,7 +722,7 @@ class PlayShuffle extends StatelessWidget {
                   children: [
                     Icon(icon, color: Brand.accentText, size: 22),
                     const SizedBox(width: 6),
-                    Text(label, style: const TextStyle(color: Brand.accentText, fontSize: 16, fontWeight: FontWeight.w600)),
+                    Text(label, style: TextStyle(color: Brand.accentText, fontSize: 16, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ),
@@ -753,7 +753,7 @@ class Loading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (error == null) {
-      return const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator(color: Brand.violet, strokeWidth: 2.5)));
+      return Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator(color: Brand.violet, strokeWidth: 2.5)));
     }
     return Center(
       child: Padding(
@@ -761,11 +761,11 @@ class Loading extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.wifi_off_rounded, color: Brand.textDim, size: 40),
+            Icon(Icons.wifi_off_rounded, color: Brand.textDim, size: 40),
             const SizedBox(height: 12),
             Text(tr('cant_load'), style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            Text('$error', textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 12)),
+            Text('$error', textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim, fontSize: 12)),
             if (retry != null) ...[
               const SizedBox(height: 14),
               FilledButton(onPressed: retry, child: Text(tr('try_again'))),

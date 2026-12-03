@@ -82,7 +82,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
       ),
       body: !_ready
-          ? const Center(child: CircularProgressIndicator(color: Brand.violet))
+          ? Center(child: CircularProgressIndicator(color: Brand.violet))
           : InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_start)),
               initialSettings: InAppWebViewSettings(
@@ -106,12 +106,12 @@ Future<bool> openCookieSignIn(BuildContext context) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (d) => AlertDialog(
-      backgroundColor: const Color(0xFF1C1830),
+      backgroundColor: Brand.sheet,
       title: Text(tr('sign_in_cookie')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(tr('sign_in_cookie_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+          Text(tr('sign_in_cookie_desc'), style: TextStyle(color: Brand.textDim, fontSize: 13)),
           const SizedBox(height: 12),
           TextField(controller: input, maxLines: 4, minLines: 2, decoration: const InputDecoration(hintText: 'SAPISID=…; SID=…; …', border: OutlineInputBorder())),
         ],

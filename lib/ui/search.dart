@@ -120,13 +120,13 @@ class _SearchScreenState extends State<SearchScreen> {
                         style: const TextStyle(fontSize: 17),
                         decoration: InputDecoration(
                           hintText: tr('search_hint'),
-                          hintStyle: const TextStyle(color: Brand.textDim, fontSize: 17),
+                          hintStyle: TextStyle(color: Brand.textDim, fontSize: 17),
                           border: InputBorder.none,
                           isDense: true,
-                          prefixIcon: const Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
+                          prefixIcon: Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
                           suffixIcon: _input.text.isEmpty
                               ? null
-                              : IconButton(icon: const Icon(Icons.cancel_rounded, color: Brand.textDim, size: 18), onPressed: _clear),
+                              : IconButton(icon: Icon(Icons.cancel_rounded, color: Brand.textDim, size: 18), onPressed: _clear),
                           contentPadding: const EdgeInsets.symmetric(vertical: 11),
                         ),
                       ),
@@ -140,7 +140,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               _focus.unfocus();
                               if (_query.isEmpty) _clear();
                             },
-                            child: Text(tr('cancel'), style: const TextStyle(color: Brand.accentText, fontSize: 16)),
+                            child: Text(tr('cancel'), style: TextStyle(color: Brand.accentText, fontSize: 16)),
                           )
                         : const SizedBox(width: 8),
                   ),
@@ -167,10 +167,10 @@ class _SearchScreenState extends State<SearchScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: _filter == f ? Colors.white : Brand.fill,
+                              color: _filter == f ? Brand.text : Brand.fill,
                               borderRadius: BorderRadius.circular(18),
                             ),
-                            child: Text(labels[f]!, style: TextStyle(fontWeight: FontWeight.w600, color: _filter == f ? Colors.black : Colors.white)),
+                            child: Text(labels[f]!, style: TextStyle(fontWeight: FontWeight.w600, color: _filter == f ? Brand.background : Brand.text)),
                           ),
                         ),
                       ),
@@ -199,7 +199,7 @@ class _SearchScreenState extends State<SearchScreen> {
         children: [
           for (final s in _suggestions)
             ListTile(
-              leading: const Icon(Icons.search_rounded, color: Brand.textDim),
+              leading: Icon(Icons.search_rounded, color: Brand.textDim),
               title: Text(s, style: const TextStyle(fontSize: 17)),
               onTap: () => _run(s),
             ),
@@ -219,9 +219,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.music_note_rounded, size: 54, color: Colors.white24),
+                    Icon(Icons.music_note_rounded, size: 54, color: Brand.textDim),
                     const SizedBox(height: 10),
-                    Text(tr('search_hint'), style: const TextStyle(color: Brand.textDim, fontSize: 15)),
+                    Text(tr('search_hint'), style: TextStyle(color: Brand.textDim, fontSize: 15)),
                   ],
                 ),
               ),
@@ -238,7 +238,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     Expanded(child: Text(tr('recent_searches'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
                     TextButton(
                       onPressed: Store.instance.clearSearches,
-                      child: Text(tr('clear'), style: const TextStyle(color: Brand.accentText, fontSize: 16)),
+                      child: Text(tr('clear'), style: TextStyle(color: Brand.accentText, fontSize: 16)),
                     ),
                   ],
                 ),
@@ -249,10 +249,10 @@ class _SearchScreenState extends State<SearchScreen> {
                   child: Container(
                     margin: const EdgeInsets.only(left: 16),
                     padding: const EdgeInsets.symmetric(vertical: 13),
-                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
                     child: Row(
                       children: [
-                        const Icon(Icons.history_rounded, color: Brand.textDim, size: 20),
+                        Icon(Icons.history_rounded, color: Brand.textDim, size: 20),
                         const SizedBox(width: 12),
                         Expanded(child: Text(q, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17))),
                       ],
@@ -269,7 +269,7 @@ class _SearchScreenState extends State<SearchScreen> {
       builder: (context, snap) {
         if (!snap.hasData) return Loading(error: snap.error, retry: () => _run(_query));
         final data = snap.data!;
-        Widget none() => Center(child: Text(tr('no_results'), style: const TextStyle(color: Brand.textDim, fontSize: 17, fontWeight: FontWeight.w600)));
+        Widget none() => Center(child: Text(tr('no_results'), style: TextStyle(color: Brand.textDim, fontSize: 17, fontWeight: FontWeight.w600)));
         if (data is List<Track>) {
           if (data.isEmpty) return none();
           return ListView.builder(

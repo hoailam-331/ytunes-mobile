@@ -11,6 +11,7 @@ import '../api/models.dart';
 import '../player.dart';
 import '../store.dart';
 import '../strings.dart';
+import '../theme.dart';
 import 'backdrop.dart';
 import 'lyrics_view.dart';
 import 'widgets.dart';
@@ -83,7 +84,7 @@ class _NowPlayingState extends State<NowPlaying> {
                     return Stack(
                       fit: StackFit.expand,
                       children: [
-                        FlowingBackdrop(coverUrl: t.art(226), playing: playing),
+                        ThemedBackdrop(coverUrl: t.art(226), bigCoverUrl: t.art(720), playing: playing),
                         SafeArea(
                           child: Column(
                             children: [
@@ -160,10 +161,10 @@ class _CoverPanel extends StatelessWidget {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 400),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(Look.instance.theme.coverRadius),
                 boxShadow: [BoxShadow(color: Colors.black.withAlpha(playing ? 110 : 60), blurRadius: playing ? 44 : 20, offset: Offset(0, playing ? 22 : 10))],
               ),
-              child: Artwork(url: track.art(720), size: size, radius: 14),
+              child: Artwork(url: track.art(720), size: size, radius: Look.instance.theme.coverRadius),
             ),
           ),
         );

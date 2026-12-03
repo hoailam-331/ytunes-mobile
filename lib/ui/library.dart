@@ -47,8 +47,8 @@ class LibraryScreen extends StatelessWidget {
                           header: Builder(
                             builder: (context) => ListTile(
                               contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-                              leading: const Icon(Icons.add_rounded, color: Brand.accentText),
-                              title: Text(tr('new_playlist'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                              leading: Icon(Icons.add_rounded, color: Brand.accentText),
+                              title: Text(tr('new_playlist'), style: TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
                               onTap: () async {
                                 final name = await askText(context, tr('new_playlist'), action: 'create');
                                 if (name != null && context.mounted) await attempt(context, () => YtMusic.instance.createPlaylist(name), done: name);
@@ -66,9 +66,9 @@ class LibraryScreen extends StatelessWidget {
                     ] else
                       ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-                        leading: const Icon(Icons.account_circle_rounded, color: Brand.accentText, size: 30),
-                        title: Text(tr('sign_in'), style: const TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
-                        subtitle: Text(tr('sign_in_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                        leading: Icon(Icons.account_circle_rounded, color: Brand.accentText, size: 30),
+                        title: Text(tr('sign_in'), style: TextStyle(color: Brand.accentText, fontWeight: FontWeight.w600)),
+                        subtitle: Text(tr('sign_in_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
                         onTap: () => openSettings(context),
                       ),
                     ListenableBuilder(
@@ -101,9 +101,9 @@ class LibraryScreen extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(40, 80, 40, 0),
                     child: Column(
                       children: [
-                        const Icon(Icons.library_music_rounded, size: 54, color: Colors.white24),
+                        Icon(Icons.library_music_rounded, size: 54, color: Brand.textDim),
                         const SizedBox(height: 14),
-                        Text(tr('empty_library'), textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim, fontSize: 15)),
+                        Text(tr('empty_library'), textAlign: TextAlign.center, style: TextStyle(color: Brand.textDim, fontSize: 15)),
                       ],
                     ),
                   ),
@@ -158,12 +158,12 @@ class _Row extends StatelessWidget {
             Expanded(
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 15),
-                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Brand.divider, width: 0.5))),
                 child: Row(
                   children: [
                     Expanded(child: Text(label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500))),
-                    if (count > 0) Text('$count', style: const TextStyle(color: Brand.textDim, fontSize: 15)),
-                    const Padding(padding: EdgeInsets.only(left: 4, right: 12), child: Icon(Icons.chevron_right_rounded, color: Colors.white38)),
+                    if (count > 0) Text('$count', style: TextStyle(color: Brand.textDim, fontSize: 15)),
+                    Padding(padding: EdgeInsets.only(left: 4, right: 12), child: Icon(Icons.chevron_right_rounded, color: Brand.textDim)),
                   ],
                 ),
               ),

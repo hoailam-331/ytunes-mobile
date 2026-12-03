@@ -75,7 +75,7 @@ class _CollectionPageState extends State<CollectionPage> {
     if (id == null) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF1C1830),
+      backgroundColor: Brand.sheet,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -105,7 +105,7 @@ class _CollectionPageState extends State<CollectionPage> {
         final ok = await showDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
-            backgroundColor: const Color(0xFF1C1830),
+            backgroundColor: Brand.sheet,
             title: Text(tr('delete_confirm')),
             actions: [
               TextButton(onPressed: () => Navigator.of(d).pop(false), child: Text(tr('cancel'))),
@@ -165,16 +165,16 @@ class _CollectionPageState extends State<CollectionPage> {
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Text(artist, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.accentText, fontSize: 20, fontWeight: FontWeight.w500)),
+                child: Text(artist, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.accentText, fontSize: 20, fontWeight: FontWeight.w500)),
               ),
               if (rest.isNotEmpty) ...[
                 const SizedBox(height: 4),
-                Text(rest, textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(rest, textAlign: TextAlign.center, style: TextStyle(color: Brand.textDim, fontSize: 13, fontWeight: FontWeight.w600)),
               ],
               if (c.description.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(28, 10, 28, 0),
-                  child: Text(c.description, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13)),
+                  child: Text(c.description, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: Brand.textDim, fontSize: 13)),
                 ),
               Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -245,7 +245,7 @@ class _CollectionPageState extends State<CollectionPage> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                   child: Text(
                     '${tracks.length} ${tr('songs_count')}${minutes > 0 ? ', $minutes ${tr('minutes')}' : ''}',
-                    style: const TextStyle(color: Brand.textDim, fontSize: 14),
+                    style: TextStyle(color: Brand.textDim, fontSize: 14),
                   ),
                 ),
             ],
@@ -304,7 +304,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                   fit: StackFit.expand,
                   children: [
                     if (pic != null) Image.network(pic, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
-                    const DecoratedBox(
+                    DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
@@ -332,7 +332,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                               child: InkWell(
                                 customBorder: const CircleBorder(),
                                 onTap: () => PlayerController.instance.playAll(a.top),
-                                child: const Padding(padding: EdgeInsets.all(12), child: Icon(Icons.play_arrow_rounded, size: 30, color: Colors.white)),
+                                child: Padding(padding: EdgeInsets.all(12), child: Icon(Icons.play_arrow_rounded, size: 30, color: Brand.onAccent)),
                               ),
                             ),
                         ],
@@ -361,7 +361,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                       );
                     }),
                     const SizedBox(width: 12),
-                    if (a.subscribers != null) Flexible(child: Text(a.subscribers!, style: const TextStyle(color: Brand.textDim, fontSize: 13))),
+                    if (a.subscribers != null) Flexible(child: Text(a.subscribers!, style: TextStyle(color: Brand.textDim, fontSize: 13))),
                   ]),
                 ),
               if (top.isNotEmpty) ShelfView(shelf: Shelf(title: tr('top_songs'), songs: top, cards: const [])),
@@ -415,12 +415,12 @@ class _CircleAction extends StatelessWidget {
         Container(
           width: 40,
           height: 40,
-          decoration: const BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: Brand.fill),
           child: Icon(icon, color: Brand.accentText, size: 22),
         ),
         if (label.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text(label, style: const TextStyle(color: Brand.textDim, fontSize: 11)),
+          Text(label, style: TextStyle(color: Brand.textDim, fontSize: 11)),
         ],
       ]),
     );
@@ -487,7 +487,7 @@ class _CardGridPageState extends State<CardGridPage> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.all(40),
-                    child: Text(tr('no_results'), textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim)),
+                    child: Text(tr('no_results'), textAlign: TextAlign.center, style: TextStyle(color: Brand.textDim)),
                   ),
                 ),
               SliverPadding(
@@ -529,7 +529,7 @@ class DownloadsPage extends StatelessWidget {
               LargeTitle(tr('downloads')),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text('${done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB', style: const TextStyle(color: Brand.textDim)),
+                child: Text('${done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB', style: TextStyle(color: Brand.textDim)),
               ),
               if (done.isNotEmpty) PlayShuffle(tracks: done),
               if (pending.isNotEmpty) ...[
@@ -551,7 +551,7 @@ class DownloadsPage extends StatelessWidget {
                 SectionHeader(tr('kept_playlists')),
                 for (final p in d.offlinePlaylists.entries)
                   ListTile(
-                    leading: const Icon(Icons.playlist_add_check_rounded, color: Brand.accentText),
+                    leading: Icon(Icons.playlist_add_check_rounded, color: Brand.accentText),
                     title: Text(p.value),
                     trailing: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => d.stopKeeping(p.key)),
                   ),
@@ -568,7 +568,7 @@ class DownloadsPage extends StatelessWidget {
               if (done.isEmpty && pending.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(40),
-                  child: Text(tr('no_downloads'), textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim)),
+                  child: Text(tr('no_downloads'), textAlign: TextAlign.center, style: TextStyle(color: Brand.textDim)),
                 ),
             ],
           );
