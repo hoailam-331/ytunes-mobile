@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'api/account.dart';
+import 'downloads.dart';
 import 'api/ytmusic.dart';
 import 'player.dart';
 import 'settings.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
   Settings.instance.translateTo = locale.languageCode;
   await Settings.instance.load();
   await Account.instance.load();
+  await Downloads.instance.load();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -37,6 +39,7 @@ Future<void> main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   PlayerController.instance.applySettings();
   if (Account.instance.signedIn) afterSignIn();
+  Future.delayed(const Duration(seconds: 8), Downloads.instance.syncPlaylists);
   runApp(const YtunesApp());
 }
 

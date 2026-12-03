@@ -130,6 +130,36 @@ class StreamResolver {
   }
 }
 
+/// Where to download a song from: a single AAC file (fetched in ranges), or an HLS
+/// playlist whose segments are joined.
+class DownloadSource {
+  final Uri uri;
+  final Map<String, String> headers;
+  final int? length;
+  final bool hls;
+
+  const DownloadSource(this.uri, this.headers, {this.length, this.hls = false});
+}
+
+extension Downloadable on StreamResolver {
+  Future<DownloadSource> downloadSource(String videoId) async {
+    try {
+      final resp = await _player(videoId, _iosProducer);
+      final formats = list(resp, ['streamingData', 'adaptiveFormats']);
+      for (final itag in [140, 139]) {
+        for (final f in formats) {
+          if (at(f, ['itag']) != itag) continue;
+          final url = str(f, ['url']);
+          if (url == null) continue;
+          return DownloadSource(Uri.parse(url), const {'User-Agent': _producerUa}, length: int.tryParse(str(f, ['contentLength']) ?? ''));
+        }
+      }
+    } catch (_) {}
+    final s = await _hls(videoId);
+    return DownloadSource(s.uri, const {'User-Agent': safariUserAgent}, hls: true);
+  }
+}
+
 /// The URI of an HLS master playlist's audio rendition in [group].
 String? hlsAudioPlaylist(String master, String group) {
   final g = 'GROUP-ID="$group"';

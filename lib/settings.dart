@@ -38,6 +38,12 @@ class Settings extends ChangeNotifier {
   /// The language of titles and charts: empty follows the phone.
   String contentLanguage = '';
 
+  /// Skip parts of music videos that aren't music (SponsorBlock).
+  bool sponsorBlock = true;
+
+  /// Seconds to fade songs in and out (0: off).
+  int crossfade = 0;
+
   /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
   double transparency = 0.5;
 
@@ -72,6 +78,8 @@ class Settings extends ChangeNotifier {
       autoplay = j['autoplay'] != false;
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
+      sponsorBlock = j['sponsorBlock'] != false;
+      crossfade = (j['crossfade'] is int ? j['crossfade'] as int : 0).clamp(0, 12).toInt();
       transparency = (j['transparency'] is num ? (j['transparency'] as num).toDouble() : 0.5).clamp(0.0, 1.0).toDouble();
       translateLyrics = j['translateLyrics'] == true;
       if (j['translateTo'] is String) translateTo = j['translateTo'] as String;
@@ -98,6 +106,8 @@ class Settings extends ChangeNotifier {
         'history': history,
         'contentLanguage': contentLanguage,
         'transparency': transparency,
+        'sponsorBlock': sponsorBlock,
+        'crossfade': crossfade,
         'translateLyrics': translateLyrics,
         'translateTo': translateTo,
         'romanizeLyrics': romanizeLyrics,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/account.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
+import '../downloads.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
@@ -70,6 +71,15 @@ class LibraryScreen extends StatelessWidget {
                         subtitle: Text(tr('sign_in_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
                         onTap: () => openSettings(context),
                       ),
+                    ListenableBuilder(
+                      listenable: Downloads.instance,
+                      builder: (context, _) => _Row(
+                        icon: Icons.arrow_circle_down_rounded,
+                        label: tr('downloads'),
+                        count: Downloads.instance.done.length,
+                        onTap: () => go(const DownloadsPage()),
+                      ),
+                    ),
                     _Row(
                       icon: Icons.star_rounded,
                       label: tr('favorites'),

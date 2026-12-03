@@ -299,16 +299,28 @@ class _SeekBarState extends State<_SeekBar> {
                 onTapUp: (d) => player.seek(Duration(milliseconds: (d.localPosition.dx / c.maxWidth * totalMs).round())),
                 child: Column(
                   children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      height: _drag == null ? 7 : 12,
-                      alignment: Alignment.centerLeft,
-                      decoration: BoxDecoration(color: Colors.white.withAlpha(60), borderRadius: BorderRadius.circular(6)),
-                      child: FractionallySizedBox(
-                        widthFactor: f,
-                        heightFactor: 1,
-                        child: Container(decoration: BoxDecoration(color: Colors.white.withAlpha(_drag == null ? 200 : 255), borderRadius: BorderRadius.circular(6))),
-                      ),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          height: _drag == null ? 7 : 12,
+                          alignment: Alignment.centerLeft,
+                          decoration: BoxDecoration(color: Colors.white.withAlpha(60), borderRadius: BorderRadius.circular(6)),
+                          child: FractionallySizedBox(
+                            widthFactor: f,
+                            heightFactor: 1,
+                            child: Container(decoration: BoxDecoration(color: Colors.white.withAlpha(_drag == null ? 200 : 255), borderRadius: BorderRadius.circular(6))),
+                          ),
+                        ),
+                        for (final (label, at) in [('A', PlayerController.instance.loopA), ('B', PlayerController.instance.loopB)])
+                          if (at != null && totalMs > 0)
+                            Positioned(
+                              left: (at.inMilliseconds / totalMs).clamp(0.0, 1.0).toDouble() * c.maxWidth - 7,
+                              top: -16,
+                              child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFFB39DFF))),
+                            ),
+                      ],
                     ),
                     const SizedBox(height: 7),
                     Row(
@@ -407,16 +419,15 @@ class _Volume extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final player = PlayerController.instance.player;
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
       child: Row(
         children: [
           Icon(Icons.volume_mute_rounded, color: Colors.white.withAlpha(150), size: 20),
           Expanded(
-            child: StreamBuilder<double>(
-              stream: player.volumeStream,
-              builder: (context, snap) => SliderTheme(
+            child: ListenableBuilder(
+              listenable: PlayerController.instance,
+              builder: (context, _) => SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 6,
                   activeTrackColor: Colors.white.withAlpha(210),
@@ -425,7 +436,7 @@ class _Volume extends StatelessWidget {
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 0),
                   overlayShape: SliderComponentShape.noOverlay,
                 ),
-                child: Slider(value: (snap.data ?? 1.0).clamp(0.0, 1.0).toDouble(), onChanged: player.setVolume),
+                child: Slider(value: PlayerController.instance.userVolume, onChanged: PlayerController.instance.setUserVolume),
               ),
             ),
           ),
@@ -491,6 +502,8 @@ class QueuePanel extends StatelessWidget {
                 children: [
                   _Pill(icon: Icons.shuffle_rounded, on: false, onTap: p.shuffleUpNext),
                   const SizedBox(width: 10),
+                  _Pill(icon: Icons.auto_awesome_rounded, on: false, onTap: p.smartShuffle),
+                  const SizedBox(width: 10),
                   StreamBuilder<LoopMode>(
                     stream: p.player.loopModeStream,
                     builder: (context, s) {
@@ -534,7 +547,10 @@ class QueuePanel extends StatelessWidget {
                       contentPadding: const EdgeInsets.only(left: 22, right: 8),
                       leading: Artwork(url: t.thumb, size: 44, radius: 6),
                       title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
-                      subtitle: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withAlpha(150))),
+                      subtitle: Row(children: [
+                        if (p.suggested.contains(t.id)) const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.auto_awesome_rounded, size: 13, color: Color(0xFFB39DFF))),
+                        Expanded(child: Text(t.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withAlpha(150)))),
+                      ]),
                       trailing: ReorderableDragStartListener(index: i, child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle_rounded, color: Colors.white54))),
                       onTap: () => p.jumpTo(start + i),
                     ),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../api/account.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
+import '../downloads.dart';
 import '../player.dart';
 import '../settings.dart';
 import '../store.dart';
@@ -288,7 +289,11 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
                 item(Icons.remove_circle_outline_rounded, tr('remove_from_playlist'), () async {
                   if (await attempt(context, () => YtMusic.instance.removeFromPlaylist(playlistId, t), done: tr('removed'))) onRemoved();
                 }, color: const Color(0xFFFF6B6B)),
+              _downloadItem(t, item),
               if (nowPlaying) item(Icons.bedtime_rounded, tr('sleep_timer'), () => showSleepTimer(context)),
+              if (nowPlaying && p.loopA == null) item(Icons.repeat_on_rounded, tr('loop_set_a'), p.setLoopA),
+              if (nowPlaying && p.loopA != null && p.loopB == null) item(Icons.repeat_on_rounded, tr('loop_set_b'), p.setLoopB),
+              if (nowPlaying && p.loopA != null) item(Icons.repeat_rounded, tr('loop_off'), p.clearLoop),
               if (t.albumId != null)
                 item(Icons.album_rounded, tr('go_album'), () {
                   final nav = Navigator.of(context);
@@ -308,6 +313,39 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
       );
     },
   );
+}
+
+Widget _downloadItem(Track t, Widget Function(IconData, String, VoidCallback, {Color color}) item) {
+  final d = Downloads.instance;
+  final e = d.of(t.id);
+  if (e == null || e.state == DownloadState.failed) return item(Icons.download_rounded, tr('download'), () => d.download([t]));
+  if (e.state == DownloadState.done) return item(Icons.delete_outline_rounded, tr('remove_download'), () => d.remove(t.id));
+  return item(Icons.close_rounded, '${tr('cancel_download')} (${(e.progress * 100).round()}%)', () => d.remove(t.id));
+}
+
+/// A downloaded song's mark, or its progress while downloading.
+class DownloadMark extends StatelessWidget {
+  final String id;
+
+  const DownloadMark({super.key, required this.id});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Downloads.instance,
+      builder: (context, _) {
+        final e = Downloads.instance.of(id);
+        if (e == null || e.state == DownloadState.failed) return const SizedBox.shrink();
+        if (e.state == DownloadState.done) {
+          return const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.arrow_circle_down_rounded, size: 14, color: Brand.textDim));
+        }
+        return Padding(
+          padding: const EdgeInsets.only(right: 5),
+          child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, value: e.progress > 0 ? e.progress : null, color: Brand.accentText)),
+        );
+      },
+    );
+  }
 }
 
 /// The little "E" for explicit songs.
@@ -381,9 +419,10 @@ class TrackTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: playing ? Brand.accentText : Colors.white),
                               ),
-                              if (showArt || track.artists.isNotEmpty || track.explicit) ...[
+                              if (true) ...[
                                 const SizedBox(height: 2),
                                 Row(children: [
+                                  DownloadMark(id: track.id),
                                   if (track.explicit) const ExplicitBadge(),
                                   Expanded(child: Text(track.artists, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13.5))),
                                 ]),

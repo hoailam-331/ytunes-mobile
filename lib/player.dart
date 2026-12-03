@@ -2,6 +2,8 @@
 // and notification controls from just_audio_background.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
@@ -12,6 +14,7 @@ import 'api/lyrics.dart';
 import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
+import 'downloads.dart';
 import 'settings.dart';
 import 'store.dart';
 
@@ -30,7 +33,125 @@ class PlayerController extends ChangeNotifier {
       _wake(s.playing);
       notifyListeners();
     });
+    _tick = player.createPositionStream(minPeriod: const Duration(milliseconds: 100), maxPeriod: const Duration(milliseconds: 200)).listen(_onPosition);
     Settings.instance.addListener(applySettings);
+  }
+
+  late final StreamSubscription<Duration> _tick;
+
+  // ---------------------------------------------------------------- per-tick rules
+
+  /// The volume the listener chose; fades scale it.
+  double userVolume = 1.0;
+  double _fade = 1.0;
+
+  void setUserVolume(double v) {
+    userVolume = v.clamp(0.0, 1.0).toDouble();
+    player.setVolume(userVolume * _fade);
+    notifyListeners();
+  }
+
+  /// A-B repeat: loops between the two points once both are set.
+  Duration? loopA;
+  Duration? loopB;
+
+  void setLoopA() {
+    loopA = player.position;
+    if (loopB != null && loopB! <= loopA!) loopB = null;
+    notifyListeners();
+  }
+
+  void setLoopB() {
+    final b = player.position;
+    if (loopA == null || b <= loopA!) return;
+    loopB = b;
+    notifyListeners();
+  }
+
+  void clearLoop() {
+    loopA = null;
+    loopB = null;
+    notifyListeners();
+  }
+
+  /// SponsorBlock segments (ms) of the song playing that aren't music.
+  List<(int, int)> _skips = const [];
+  int skipped = 0;
+
+  void _onPosition(Duration pos) {
+    final ms = pos.inMilliseconds;
+    // A-B repeat.
+    if (loopA != null && loopB != null && pos >= loopB!) {
+      player.seek(loopA);
+      return;
+    }
+    // SponsorBlock: jump over parts that aren't music.
+    if (Settings.instance.sponsorBlock) {
+      for (final (a, b) in _skips) {
+        if (ms >= a && ms < b - 500) {
+          player.seek(Duration(milliseconds: b));
+          skipped++;
+          notifyListeners();
+          return;
+        }
+      }
+    }
+    // Fades in at the start of a song and out at its end.
+    final fadeMs = Settings.instance.crossfade * 1000;
+    var f = 1.0;
+    if (fadeMs > 0 && player.playing) {
+      final total = player.duration?.inMilliseconds ?? 0;
+      if (ms < fadeMs) f = ms / fadeMs;
+      if (total > fadeMs * 2 && total - ms < fadeMs) f = (total - ms) / fadeMs;
+      f = f.clamp(0.0, 1.0).toDouble();
+    }
+    if ((f - _fade).abs() > 0.01 || (f == 1.0 && _fade != 1.0)) {
+      _fade = f;
+      player.setVolume(userVolume * _fade);
+    }
+  }
+
+  Future<void> _fetchSkips(String id, int load) async {
+    _skips = const [];
+    if (!Settings.instance.sponsorBlock) return;
+    try {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+      final req = await c.getUrl(Uri.https('sponsor.ajay.app', '/api/skipSegments', {'videoID': id, 'categories': '["music_offtopic"]'}));
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      final body = await resp.transform(utf8.decoder).join();
+      c.close();
+      if (resp.statusCode != 200 || load != _load) return;
+      final out = <(int, int)>[];
+      for (final seg in jsonDecode(body) as List) {
+        final s = seg['segment'];
+        if (s is List && s.length == 2) out.add((((s[0] as num) * 1000).round(), ((s[1] as num) * 1000).round()));
+      }
+      _skips = out;
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- smart shuffle
+
+  /// Songs Smart Shuffle added, marked in Playing Next.
+  final Set<String> suggested = {};
+
+  /// Shuffles what's next and slips in a song like them after every three.
+  Future<void> smartShuffle() async {
+    shuffleUpNext();
+    final seed = current;
+    if (seed == null) return;
+    try {
+      final have = queue.map((t) => t.id).toSet();
+      final more = _allowed(await YtMusic.instance.radio(seed.id)).where((t) => !have.contains(t.id)).toList()..shuffle();
+      var at = index + 4;
+      for (final t in more) {
+        if (at > queue.length) break;
+        queue.insert(at, t);
+        suggested.add(t.id);
+        at += 4;
+      }
+      notifyListeners();
+    } catch (_) {}
   }
 
   bool _awake = false;
@@ -326,19 +447,28 @@ class PlayerController extends ChangeNotifier {
     Store.instance.played(t);
     if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
     _fetchLyrics(t, load);
+    _fetchSkips(t.id, load);
+    loopA = null;
+    loopB = null;
     try {
       await player.stop();
-      final s = await StreamResolver.instance.resolve(t.id);
-      if (load != _load) return;
-      final item = MediaItem(
-        id: t.id,
-        title: t.title,
-        artist: t.artists,
-        album: t.album,
-        duration: s.duration ?? (t.seconds == null ? null : Duration(seconds: t.seconds!)),
-        artUri: t.thumb == null ? null : Uri.tryParse(t.thumb!),
-      );
-      await player.setAudioSource(AudioSource.uri(s.uri, headers: s.headers.isEmpty ? null : s.headers, tag: item));
+      final local = Downloads.instance.fileFor(t.id);
+      final cover = Downloads.instance.of(t.id)?.cover;
+      MediaItem item(Duration? d) => MediaItem(
+            id: t.id,
+            title: t.title,
+            artist: t.artists,
+            album: t.album,
+            duration: d ?? (t.seconds == null ? null : Duration(seconds: t.seconds!)),
+            artUri: local != null && cover != null ? Uri.file(cover) : (t.thumb == null ? null : Uri.tryParse(t.thumb!)),
+          );
+      if (local != null) {
+        await player.setAudioSource(AudioSource.file(local, tag: item(null)));
+      } else {
+        final s = await StreamResolver.instance.resolve(t.id);
+        if (load != _load) return;
+        await player.setAudioSource(AudioSource.uri(s.uri, headers: s.headers.isEmpty ? null : s.headers, tag: item(s.duration)));
+      }
       if (load != _load) return;
       loading = false;
       notifyListeners();
@@ -354,7 +484,11 @@ class PlayerController extends ChangeNotifier {
   Future<void> _fetchLyrics(Track t, int load) async {
     lyricsLoading = true;
     LyricsApi.instance.netease = Settings.instance.neteaseLyrics;
-    final all = await LyricsApi.instance.findAll(t);
+    var all = await LyricsApi.instance.findAll(t);
+    if (all.isEmpty) {
+      final saved = await Downloads.instance.savedLyrics(t.id);
+      if (saved != null) all = [saved];
+    }
     if (load != _load) return;
     lyricSources = all;
     lyricsLoading = false;
@@ -366,6 +500,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _sub.cancel();
+    _tick.cancel();
     _sleep?.cancel();
     player.dispose();
     super.dispose();

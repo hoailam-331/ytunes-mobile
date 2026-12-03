@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api/account.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
+import '../downloads.dart';
 import '../player.dart';
 import '../strings.dart';
 import '../theme.dart';
@@ -175,13 +176,12 @@ class _CollectionPageState extends State<CollectionPage> {
                   padding: const EdgeInsets.fromLTRB(28, 10, 28, 0),
                   child: Text(c.description, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textDim, fontSize: 13)),
                 ),
-              if (signedIn && c.playlistId != null)
-                Padding(
+              Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      if (!c.editable)
+                      if (signedIn && c.playlistId != null && !c.editable)
                         _CircleAction(
                           icon: _saved == true ? Icons.check_rounded : Icons.add_rounded,
                           label: tr(_saved == true ? 'in_library' : 'add_library'),
@@ -193,7 +193,35 @@ class _CollectionPageState extends State<CollectionPage> {
                           },
                         ),
                       const SizedBox(width: 18),
-                      _CircleAction(icon: Icons.more_horiz_rounded, label: '', onTap: () => _menu(c)),
+                      ListenableBuilder(
+                        listenable: Downloads.instance,
+                        builder: (context, _) {
+                          final d = Downloads.instance;
+                          final all = tracks.isNotEmpty && tracks.every((t) => d.isDownloaded(t.id));
+                          final busy = tracks.any((t) => d.of(t.id) != null && !d.isDownloaded(t.id) && d.of(t.id)!.state != DownloadState.failed);
+                          final kept = c.playlistId != null && d.offlinePlaylists.containsKey(c.playlistId);
+                          return _CircleAction(
+                            icon: all || kept ? Icons.download_done_rounded : (busy ? Icons.downloading_rounded : Icons.download_rounded),
+                            label: tr(all || kept ? 'downloaded' : (busy ? 'downloading' : 'download')),
+                            onTap: () {
+                              if (kept) {
+                                d.stopKeeping(c.playlistId!);
+                                toast(context, tr('not_kept_offline'));
+                              } else if (!widget.isAlbum && c.playlistId != null) {
+                                d.keepOffline(c.playlistId!, _renamed ?? c.title, tracks);
+                                toast(context, tr('kept_offline'));
+                              } else {
+                                d.download(tracks);
+                                toast(context, tr('downloading'));
+                              }
+                            },
+                          );
+                        },
+                      ),
+                      if (signedIn && c.playlistId != null) ...[
+                        const SizedBox(width: 18),
+                        _CircleAction(icon: Icons.more_horiz_rounded, label: '', onTap: () => _menu(c)),
+                      ],
                     ],
                   ),
                 ),
@@ -472,6 +500,76 @@ class _CardGridPageState extends State<CardGridPage> {
                   ),
                 ),
               ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+
+/// Downloaded songs: what's on the phone, what's downloading, and the space it takes.
+class DownloadsPage extends StatelessWidget {
+  const DownloadsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return DetailScaffold(
+      child: ListenableBuilder(
+        listenable: Downloads.instance,
+        builder: (context, _) {
+          final d = Downloads.instance;
+          final done = d.done.map((e) => e.track).toList();
+          final pending = d.pending;
+          final mb = d.totalBytes / (1024 * 1024);
+          return ListView(
+            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 58, bottom: _bottomPad(context)),
+            children: [
+              LargeTitle(tr('downloads')),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('${done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB', style: const TextStyle(color: Brand.textDim)),
+              ),
+              if (done.isNotEmpty) PlayShuffle(tracks: done),
+              if (pending.isNotEmpty) ...[
+                SectionHeader(tr('downloading')),
+                for (final e in pending)
+                  ListTile(
+                    leading: Artwork(url: e.track.thumb, size: 44, radius: 6),
+                    title: Text(e.track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: e.state == DownloadState.failed
+                        ? Text(tr('download_failed'), style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12.5))
+                        : LinearProgressIndicator(value: e.state == DownloadState.running && e.progress > 0 ? e.progress : null, color: Brand.violet, backgroundColor: Brand.fill),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (e.state == DownloadState.failed) IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => d.download([e.track])),
+                      IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => d.remove(e.track.id)),
+                    ]),
+                  ),
+              ],
+              if (d.offlinePlaylists.isNotEmpty) ...[
+                SectionHeader(tr('kept_playlists')),
+                for (final p in d.offlinePlaylists.entries)
+                  ListTile(
+                    leading: const Icon(Icons.playlist_add_check_rounded, color: Brand.accentText),
+                    title: Text(p.value),
+                    trailing: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => d.stopKeeping(p.key)),
+                  ),
+              ],
+              if (done.isNotEmpty) SectionHeader(tr('songs')),
+              for (var i = 0; i < done.length; i++)
+                Dismissible(
+                  key: ValueKey('dl${done[i].id}'),
+                  direction: DismissDirection.endToStart,
+                  background: Container(color: const Color(0xCCFF3B30), alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), child: const Icon(Icons.delete_rounded)),
+                  onDismissed: (_) => d.remove(done[i].id),
+                  child: SizedBox(height: 66, child: TrackTile(track: done[i], tracks: done, index: i)),
+                ),
+              if (done.isEmpty && pending.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(40),
+                  child: Text(tr('no_downloads'), textAlign: TextAlign.center, style: const TextStyle(color: Brand.textDim)),
+                ),
             ],
           );
         },

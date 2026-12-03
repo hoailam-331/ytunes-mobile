@@ -5,11 +5,12 @@ import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'login.dart';
+import '../downloads.dart';
 import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.4.1';
+const appVersion = '0.5.0';
 
 /// The round account picture at the top right of Home, New and Library; opens Settings.
 class AccountButton extends StatelessWidget {
@@ -119,6 +120,20 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 _Switch(label: tr('vinyl'), detail: tr('vinyl_desc'), value: s.vinyl, onChanged: (v) => s.update((s) => s.vinyl = v)),
                 _Switch(label: tr('skip_silence'), detail: tr('skip_silence_desc'), value: s.skipSilence, onChanged: (v) => s.update((s) => s.skipSilence = v)),
+                _Slider(
+                  label: tr('crossfade'),
+                  value: s.crossfade.toDouble(),
+                  min: 0,
+                  max: 12,
+                  divisions: 12,
+                  show: s.crossfade == 0 ? tr('sleep_off') : '${s.crossfade} s',
+                  onChanged: (v) => s.update((s) => s.crossfade = v.round()),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(tr('crossfade_desc'), style: const TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
+                _Switch(label: tr('sponsorblock'), detail: tr('sponsorblock_desc'), value: s.sponsorBlock, onChanged: (v) => s.update((s) => s.sponsorBlock = v)),
                 _Switch(label: tr('keep_screen_on'), value: s.keepScreenOn, onChanged: (v) => s.update((s) => s.keepScreenOn = v)),
               ]),
               _Group(title: tr('lyrics'), children: [
@@ -161,6 +176,37 @@ class SettingsScreen extends StatelessWidget {
                 _Switch(label: tr('hide_explicit'), detail: tr('hide_explicit_desc'), value: s.hideExplicit, onChanged: (v) => s.update((s) => s.hideExplicit = v)),
                 _Switch(label: tr('report_history'), detail: tr('report_history_desc'), value: s.history, onChanged: (v) => s.update((s) => s.history = v)),
               ]),
+              ListenableBuilder(
+                listenable: Downloads.instance,
+                builder: (context, _) {
+                  final mb = Downloads.instance.totalBytes / (1024 * 1024);
+                  return _Group(title: tr('downloads'), children: [
+                    ListTile(
+                      title: Text(tr('storage_used')),
+                      trailing: Text('${Downloads.instance.done.length} ${tr('songs_count')} · ${mb.toStringAsFixed(0)} MB', style: const TextStyle(color: Brand.textDim)),
+                    ),
+                    if (Downloads.instance.entries.isNotEmpty)
+                      _Action(
+                        label: tr('remove_all_downloads'),
+                        color: const Color(0xFFFF6B6B),
+                        onTap: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (d) => AlertDialog(
+                              backgroundColor: const Color(0xFF1C1830),
+                              title: Text(tr('remove_all_downloads')),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.of(d).pop(false), child: Text(tr('cancel'))),
+                                TextButton(onPressed: () => Navigator.of(d).pop(true), child: Text(tr('delete'), style: const TextStyle(color: Color(0xFFFF6B6B)))),
+                              ],
+                            ),
+                          );
+                          if (ok == true) Downloads.instance.removeAll();
+                        },
+                      ),
+                  ]);
+                },
+              ),
               _Group(title: tr('about'), children: [
                 ListTile(title: Text(tr('version')), trailing: const Text(appVersion, style: TextStyle(color: Brand.textDim))),
                 ListTile(title: Text(tr('source_code')), subtitle: const Text('github.com/hoailam-331/ytunes-mobile', style: TextStyle(color: Brand.textDim))),
