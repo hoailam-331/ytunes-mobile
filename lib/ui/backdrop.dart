@@ -24,7 +24,9 @@ class BackdropClock extends ChangeNotifier {
       _seconds = _base + (d - _since).inMicroseconds / 1e6;
       notifyListeners();
     });
-    PlayerController.instance.player.playingStream.listen(_follow);
+    final p = PlayerController.instance;
+    p.addListener(() => _follow(p.isPlaying));
+    _follow(p.isPlaying);
   }
   static final BackdropClock instance = BackdropClock._();
 

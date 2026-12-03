@@ -15,6 +15,7 @@ import 'api/lyrics.dart';
 import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
+import 'cast.dart';
 import 'downloads.dart';
 import 'palette.dart';
 import 'services.dart';
@@ -25,24 +26,123 @@ import 'theme.dart';
 class PlayerController extends ChangeNotifier {
   PlayerController._() {
     _sub = player.playerStateStream.listen((s) {
-      if (s.processingState == ProcessingState.completed) {
-        if (sleepAfterSong) {
-          sleepAfterSong = false;
-          player.pause();
-          player.seek(Duration.zero);
-        } else {
-          next();
-        }
-      }
+      if (cast != null) return;
+      if (s.processingState == ProcessingState.completed) _completed();
       _wake(s.playing);
       if (!s.playing) _saveResume();
       notifyListeners();
     });
-    _tick = player.createPositionStream(minPeriod: const Duration(milliseconds: 100), maxPeriod: const Duration(milliseconds: 200)).listen(_onPosition);
+    _tick = Timer.periodic(const Duration(milliseconds: 150), (_) {
+      if (isPlaying) _onPosition(position);
+    });
     Settings.instance.addListener(applySettings);
   }
 
-  late final StreamSubscription<Duration> _tick;
+  late final Timer _tick;
+
+  /// A song ended: stop for the sleep timer, play it again, or go on.
+  void _completed() {
+    if (sleepAfterSong) {
+      sleepAfterSong = false;
+      pause();
+      seek(Duration.zero);
+    } else if (repeatOne) {
+      seek(Duration.zero);
+      play();
+    } else {
+      next();
+    }
+  }
+
+  /// Repeat the song playing.
+  bool repeatOne = false;
+
+  void toggleRepeat() {
+    repeatOne = !repeatOne;
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- where it plays
+
+  /// The Cast device it plays on, if any; otherwise this phone.
+  CastSession? cast;
+
+  Duration get position => cast?.position ?? player.position;
+  Duration? get duration {
+    final c = cast;
+    if (c == null) return player.duration;
+    final d = c.duration;
+    return d == null ? (current?.seconds == null ? null : Duration(seconds: current!.seconds!)) : Duration(milliseconds: (d * 1000).round());
+  }
+
+  bool get isPlaying => cast?.playing ?? player.playing;
+
+  Future<void> seek(Duration d) async {
+    final c = cast;
+    if (c != null) {
+      c.seek(d);
+      notifyListeners();
+    } else {
+      await player.seek(d);
+    }
+  }
+
+  Future<void> pause() async {
+    final c = cast;
+    if (c != null) {
+      c.pause();
+      notifyListeners();
+    } else {
+      await player.pause();
+    }
+  }
+
+  Future<void> play() async {
+    final c = cast;
+    if (c != null) {
+      c.play();
+      notifyListeners();
+    } else {
+      await player.play();
+    }
+  }
+
+  /// The position, [period] apart, wherever it plays.
+  Stream<Duration> positions(Duration period) => Stream.periodic(period, (_) => position);
+
+  /// Plays on [d] from where the phone was.
+  Future<void> startCast(CastDevice d) async {
+    await stopCast(resumeHere: false);
+    final s = CastSession(d);
+    await s.connect();
+    s.onStatus = notifyListeners;
+    s.onFinished = _completed;
+    s.onClosed = () {
+      if (cast != s) return;
+      final at = s.position;
+      cast = null;
+      _castEnded(at);
+    };
+    final at = _restored ? _resumeAt : position;
+    if (player.playing) await player.pause();
+    cast = s;
+    notifyListeners();
+    if (current != null) await _playAt(index, startAt: at);
+  }
+
+  Future<void> stopCast({bool resumeHere = true}) async {
+    final s = cast;
+    if (s == null) return;
+    final at = s.position;
+    cast = null;
+    await s.close();
+    if (resumeHere) _castEnded(at);
+  }
+
+  void _castEnded(Duration at) {
+    notifyListeners();
+    if (current != null) _playAt(index, startAt: at, autoplay: false);
+  }
 
   // ---------------------------------------------------------------- per-tick rules
 
@@ -52,6 +152,12 @@ class PlayerController extends ChangeNotifier {
 
   void setUserVolume(double v) {
     userVolume = v.clamp(0.0, 1.0).toDouble();
+    final c = cast;
+    if (c != null) {
+      c.setVolume(userVolume);
+      notifyListeners();
+      return;
+    }
     player.setVolume(userVolume * _fade);
     notifyListeners();
   }
@@ -61,13 +167,13 @@ class PlayerController extends ChangeNotifier {
   Duration? loopB;
 
   void setLoopA() {
-    loopA = player.position;
+    loopA = position;
     if (loopB != null && loopB! <= loopA!) loopB = null;
     notifyListeners();
   }
 
   void setLoopB() {
-    final b = player.position;
+    final b = position;
     if (loopA == null || b <= loopA!) return;
     loopB = b;
     notifyListeners();
@@ -88,11 +194,11 @@ class PlayerController extends ChangeNotifier {
 
   void _onPosition(Duration pos) {
     final ms = pos.inMilliseconds;
-    if (player.playing && DateTime.now().difference(_savedAt) > const Duration(seconds: 10)) _saveResume();
+    if (isPlaying && DateTime.now().difference(_savedAt) > const Duration(seconds: 10)) _saveResume();
     // ListenBrainz: a listen once half the song, or four minutes, has played.
     final t = current;
-    if (!_scrobbled && t != null && player.playing) {
-      final total = player.duration?.inMilliseconds ?? (t.seconds ?? 0) * 1000;
+    if (!_scrobbled && t != null && isPlaying) {
+      final total = duration?.inMilliseconds ?? (t.seconds ?? 0) * 1000;
       if (total > 30000 && (ms >= total ~/ 2 || ms >= 240000)) {
         _scrobbled = true;
         ListenBrainz.listened(t, _startedAt);
@@ -100,14 +206,14 @@ class PlayerController extends ChangeNotifier {
     }
     // A-B repeat.
     if (loopA != null && loopB != null && pos >= loopB!) {
-      player.seek(loopA);
+      seek(loopA!);
       return;
     }
     // SponsorBlock: jump over parts that aren't music.
     if (Settings.instance.sponsorBlock) {
       for (final (a, b) in _skips) {
         if (ms >= a && ms < b - 500) {
-          player.seek(Duration(milliseconds: b));
+          seek(Duration(milliseconds: b));
           skipped++;
           notifyListeners();
           return;
@@ -117,13 +223,13 @@ class PlayerController extends ChangeNotifier {
     // Fades in at the start of a song and out at its end.
     final fadeMs = Settings.instance.crossfade * 1000;
     var f = 1.0;
-    if (fadeMs > 0 && player.playing) {
-      final total = player.duration?.inMilliseconds ?? 0;
+    if (fadeMs > 0 && isPlaying) {
+      final total = duration?.inMilliseconds ?? 0;
       if (ms < fadeMs) f = ms / fadeMs;
       if (total > fadeMs * 2 && total - ms < fadeMs) f = (total - ms) / fadeMs;
       f = f.clamp(0.0, 1.0).toDouble();
     }
-    if ((f - _fade).abs() > 0.01 || (f == 1.0 && _fade != 1.0)) {
+    if (cast == null && ((f - _fade).abs() > 0.01 || (f == 1.0 && _fade != 1.0))) {
       _fade = f;
       player.setVolume(userVolume * _fade);
     }
@@ -173,8 +279,8 @@ class PlayerController extends ChangeNotifier {
     final other = counterpart;
     final t = current;
     if (other == null || t == null || _counterpartFor != t.id) return;
-    final at = player.position;
-    final total = player.duration ?? Duration(seconds: t.seconds ?? 0);
+    final at = position;
+    final total = duration ?? Duration(seconds: t.seconds ?? 0);
     final swapped = Track(
       id: other.id,
       title: other.title.isEmpty ? t.title : other.title,
@@ -189,9 +295,9 @@ class PlayerController extends ChangeNotifier {
     queue[index] = swapped;
     await _playAt(index);
     // Same point in the other version, by proportion (videos often have an intro).
-    final newTotal = player.duration;
+    final newTotal = duration;
     if (newTotal != null && total.inMilliseconds > 0) {
-      await player.seek(Duration(milliseconds: (at.inMilliseconds / total.inMilliseconds * newTotal.inMilliseconds).round()));
+      await seek(Duration(milliseconds: (at.inMilliseconds / total.inMilliseconds * newTotal.inMilliseconds).round()));
     }
   }
 
@@ -246,7 +352,7 @@ class PlayerController extends ChangeNotifier {
       await player.setSkipSilenceEnabled(s.skipSilence);
     } catch (_) {}
     await applyEq();
-    _wake(player.playing);
+    _wake(isPlaying);
     notifyListeners();
   }
 
@@ -278,7 +384,7 @@ class PlayerController extends ChangeNotifier {
       sleepAt = DateTime.now().add(after);
       _sleep = Timer(after, () {
         sleepAt = null;
-        player.pause();
+        pause();
         notifyListeners();
       });
     }
@@ -451,8 +557,8 @@ class PlayerController extends ChangeNotifier {
     }
     final last = current;
     if (!autoplay || last == null) {
-      await player.pause();
-      await player.seek(Duration.zero);
+      await pause();
+      await seek(Duration.zero);
       return;
     }
     try {
@@ -464,8 +570,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> previous() async {
-    if (player.position > const Duration(seconds: 3) || index <= 0) {
-      await player.seek(Duration.zero);
+    if (position > const Duration(seconds: 3) || index <= 0) {
+      await seek(Duration.zero);
     } else {
       await _playAt(index - 1);
     }
@@ -511,7 +617,7 @@ class PlayerController extends ChangeNotifier {
       await (await _resumeFile()).writeAsString(jsonEncode({
         'queue': [for (final x in queue.sublist(from, to)) x.toJson()],
         'index': index - from,
-        'position': _restored ? _resumeAt.inMilliseconds : player.position.inMilliseconds,
+        'position': _restored ? _resumeAt.inMilliseconds : position.inMilliseconds,
       }));
     } catch (_) {}
   }
@@ -525,10 +631,10 @@ class PlayerController extends ChangeNotifier {
       await _playAt(index, startAt: _resumeAt);
       return;
     }
-    if (player.playing) {
-      await player.pause();
+    if (isPlaying) {
+      await pause();
     } else {
-      await player.play();
+      await play();
     }
   }
 
@@ -576,7 +682,7 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _playAt(int i, {Duration? startAt}) async {
+  Future<void> _playAt(int i, {Duration? startAt, bool autoplay = true}) async {
     if (i < 0 || i >= queue.length) return;
     _restored = false;
     final load = ++_load;
@@ -602,6 +708,17 @@ class PlayerController extends ChangeNotifier {
     loopA = null;
     loopB = null;
     try {
+      final c = cast;
+      if (c != null) {
+        final (url, type) = await castSource(t);
+        if (load != _load) return;
+        await c.load(url, type, t, start: startAt ?? Duration.zero);
+        if (load != _load) return;
+        loading = false;
+        _saveResume();
+        notifyListeners();
+        return;
+      }
       await player.stop();
       final local = Downloads.instance.fileFor(t.id);
       final cover = Downloads.instance.of(t.id)?.cover;
@@ -626,7 +743,7 @@ class PlayerController extends ChangeNotifier {
       if (Platform.isAndroid && Settings.instance.eqOn) applyEq();
       if (startAt != null && startAt > const Duration(seconds: 2)) await player.seek(startAt);
       _saveResume();
-      await player.play();
+      if (autoplay) await player.play();
     } catch (e) {
       if (load != _load) return;
       loading = false;
@@ -655,6 +772,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _sub.cancel();
     _tick.cancel();
+    cast?.close();
     _sleep?.cancel();
     player.dispose();
     super.dispose();

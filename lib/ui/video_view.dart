@@ -5,7 +5,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
 
 import '../api/stream.dart';
@@ -24,7 +23,7 @@ class VideoView extends StatefulWidget {
 class _VideoViewState extends State<VideoView> {
   VideoPlayerController? _c;
   Timer? _sync;
-  StreamSubscription<PlayerState>? _state;
+  VoidCallback? _listener;
   bool _failed = false;
 
   @override
@@ -53,18 +52,19 @@ class _VideoViewState extends State<VideoView> {
         return;
       }
       setState(() => _c = c);
-      final player = PlayerController.instance.player;
+      final player = PlayerController.instance;
       Future<void> follow() async {
         final want = player.position;
         final have = c.value.position;
         if ((want - have).inMilliseconds.abs() > 350) await c.seekTo(want);
-        if (player.playing && !c.value.isPlaying) await c.play();
-        if (!player.playing && c.value.isPlaying) await c.pause();
+        if (player.isPlaying && !c.value.isPlaying) await c.play();
+        if (!player.isPlaying && c.value.isPlaying) await c.pause();
       }
 
       await follow();
       _sync = Timer.periodic(const Duration(milliseconds: 700), (_) => follow());
-      _state = player.playerStateStream.listen((_) => follow());
+      _listener = () => follow();
+      player.addListener(_listener!);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -72,7 +72,8 @@ class _VideoViewState extends State<VideoView> {
 
   void _close() {
     _sync?.cancel();
-    _state?.cancel();
+    if (_listener != null) PlayerController.instance.removeListener(_listener!);
+    _listener = null;
     _c?.dispose();
     _c = null;
     _failed = false;

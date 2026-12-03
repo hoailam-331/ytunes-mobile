@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:just_audio/just_audio.dart';
 
 import '../api/account.dart';
 import '../api/models.dart';
@@ -16,6 +15,7 @@ import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'backdrop.dart';
+import 'cast_sheet.dart';
 import 'video_view.dart';
 import 'visualizer.dart';
 import 'lyrics_view.dart';
@@ -82,10 +82,9 @@ class _NowPlayingState extends State<NowPlaying> {
               borderRadius: BorderRadius.vertical(top: Radius.circular(_drag > 0 ? 28 : 0)),
               child: Material(
                 color: Colors.black,
-                child: StreamBuilder<PlayerState>(
-                  stream: p.player.playerStateStream,
-                  builder: (context, snap) {
-                    final playing = snap.data?.playing ?? false;
+                child: Builder(
+                  builder: (context) {
+                    final playing = p.isPlaying;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
@@ -322,16 +321,17 @@ class _SeekBar extends StatefulWidget {
 }
 
 class _SeekBarState extends State<_SeekBar> {
+  final Stream<Duration> _positions = PlayerController.instance.positions(const Duration(milliseconds: 200));
   double? _drag;
 
   @override
   Widget build(BuildContext context) {
-    final player = PlayerController.instance.player;
+    final player = PlayerController.instance;
     return StreamBuilder<Duration>(
-      stream: player.positionStream,
+      stream: _positions,
       builder: (context, snap) {
         final total = player.duration ?? Duration.zero;
-        final pos = snap.data ?? Duration.zero;
+        final pos = player.restoredPosition ?? snap.data ?? Duration.zero;
         final totalMs = total.inMilliseconds;
         final f = _drag ?? (totalMs == 0 ? 0.0 : (pos.inMilliseconds / totalMs).clamp(0.0, 1.0).toDouble());
         final shown = Duration(milliseconds: (f * totalMs).round());
@@ -528,6 +528,7 @@ class _BottomBar extends StatelessWidget {
         children: [
           button(Icons.format_quote_rounded, panel == _Panel.lyrics, onLyrics),
           if (Platform.isIOS) const SizedBox(width: 42, height: 42, child: UiKitView(viewType: 'ytunes/airplay')),
+          const CastButton(),
           button(Icons.bedtime_rounded, PlayerController.instance.sleepAt != null || PlayerController.instance.sleepAfterSong, () => showSleepTimer(context)),
           button(Icons.list_rounded, panel == _Panel.queue, onQueue),
         ],
@@ -558,17 +559,7 @@ class QueuePanel extends StatelessWidget {
                   const SizedBox(width: 10),
                   _Pill(icon: Icons.auto_awesome_rounded, on: false, onTap: p.smartShuffle),
                   const SizedBox(width: 10),
-                  StreamBuilder<LoopMode>(
-                    stream: p.player.loopModeStream,
-                    builder: (context, s) {
-                      final mode = s.data ?? LoopMode.off;
-                      return _Pill(
-                        icon: mode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                        on: mode != LoopMode.off,
-                        onTap: () => p.player.setLoopMode(mode == LoopMode.off ? LoopMode.one : LoopMode.off),
-                      );
-                    },
-                  ),
+                  _Pill(icon: p.repeatOne ? Icons.repeat_one_rounded : Icons.repeat_rounded, on: p.repeatOne, onTap: p.toggleRepeat),
                   const SizedBox(width: 10),
                   _Pill(icon: Icons.all_inclusive_rounded, on: p.autoplay, onTap: () => p.setAutoplay(!p.autoplay)),
                 ],

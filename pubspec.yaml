@@ -19,6 +19,7 @@ dependencies:
   record: ^6.0.0
   video_player: any
   url_launcher: any
+  bonsoir: ^5.1.10
 
 dev_dependencies:
   flutter_launcher_icons: any

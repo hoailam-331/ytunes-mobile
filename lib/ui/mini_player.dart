@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:just_audio/just_audio.dart';
 
 import '../player.dart';
 import '../strings.dart';
@@ -48,7 +47,7 @@ class MiniPlayer extends StatelessWidget {
                         children: [
                           Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
                           Text(
-                            p.error != null ? tr('cant_play') : t.artists,
+                            p.error != null ? tr('cant_play') : (p.cast != null ? '${tr('casting_to')} ${p.cast!.device.name}' : t.artists),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: p.error != null ? Brand.pink : Brand.textDim, fontSize: 13),
@@ -56,10 +55,9 @@ class MiniPlayer extends StatelessWidget {
                         ],
                       ),
                     ),
-                    StreamBuilder<PlayerState>(
-                      stream: p.player.playerStateStream,
-                      builder: (context, snap) {
-                        final playing = snap.data?.playing ?? false;
+                    Builder(
+                      builder: (context) {
+                        final playing = p.isPlaying;
                         if (p.loading) {
                           return Padding(
                             padding: EdgeInsets.all(13),

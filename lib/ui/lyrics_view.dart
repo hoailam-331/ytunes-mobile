@@ -33,10 +33,7 @@ class _LyricsViewState extends State<LyricsView> {
   final _keys = <int, GlobalKey>{};
   int _active = -2;
   DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
-  late final Stream<Duration> _position = PlayerController.instance.player.createPositionStream(
-    minPeriod: const Duration(milliseconds: 16),
-    maxPeriod: const Duration(milliseconds: 33),
-  );
+  late final Stream<Duration> _position = PlayerController.instance.positions(const Duration(milliseconds: 33));
 
   @override
   void didUpdateWidget(LyricsView old) {
@@ -135,7 +132,7 @@ class _LyricsViewState extends State<LyricsView> {
       );
     }
     if (!l.synced) return _plain(l, p);
-    final player = p.player;
+    final player = p;
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n is ScrollUpdateNotification && n.dragDetails != null) _userScroll();

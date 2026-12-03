@@ -112,6 +112,10 @@ def android():
         # Recognize song, and the visualizer (Android's Visualizer needs it).
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
+        # Finding Chromecasts (Bonjour / multicast DNS).
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.ACCESS_NETWORK_STATE",
     ]
     for p in perms:
         if p not in t:
@@ -165,6 +169,16 @@ def ios():
         modes.append("audio")
     d["UIBackgroundModes"] = modes
     d["ITSAppUsesNonExemptEncryption"] = False
+    d["NSLocalNetworkUsageDescription"] = "Ytunes looks for TVs and speakers with Chromecast on your Wi-Fi to play music on them."
+    services = d.get("NSBonjourServices", [])
+    for svc in ["_googlecast._tcp"]:
+        if svc not in services:
+            services.append(svc)
+    d["NSBonjourServices"] = services
+    # The phone serves downloaded songs to the TV over plain HTTP on the Wi-Fi.
+    ats = d.get("NSAppTransportSecurity", {})
+    ats["NSAllowsLocalNetworking"] = True
+    d["NSAppTransportSecurity"] = ats
     d["NSMicrophoneUsageDescription"] = "Ytunes listens for a few seconds to recognize the song playing around you."
     with open(plist, "wb") as f:
         plistlib.dump(d, f)

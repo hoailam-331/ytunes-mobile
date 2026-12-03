@@ -57,7 +57,7 @@ class _RecognizeSheetState extends State<RecognizeSheet> with SingleTickerProvid
 
   Future<void> _start() async {
     final p = PlayerController.instance;
-    if (p.player.playing) await p.player.pause();
+    if (p.isPlaying) await p.pause();
     try {
       if (!await _rec.hasPermission()) {
         _fail(tr('mic_denied'));
