@@ -5,6 +5,7 @@ import '../services.dart';
 import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
+import 'backdrop.dart';
 import 'browse.dart';
 import 'home.dart';
 import 'library.dart';
@@ -67,7 +68,7 @@ class _ShellState extends State<Shell> {
       },
       child: Scaffold(
         extendBody: true,
-        body: Aurora(
+        body: AppBackdrop(
           child: IndexedStack(
             index: _tab,
             children: [

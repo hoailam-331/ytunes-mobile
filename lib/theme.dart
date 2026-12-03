@@ -28,7 +28,7 @@ class Brand {
   /// Text and icons on the accent.
   static Color get onAccent => violet.computeLuminance() > 0.55 ? Colors.black : Colors.white;
 
-  static Color get background => light ? const Color(0xFFF6F4F8) : Color(Look.instance.theme.pageColor);
+  static Color get background => light ? Color(Look.instance.theme.solidLight ?? 0xFFF6F4F8) : Color(Look.instance.theme.pageColor);
   static Color get surface => light ? const Color(0xFFFFFFFF) : const Color(0xFF1A1726);
   static Color get groupedBackground => light ? const Color(0xFFF0EEF3) : const Color(0xFF0B0913);
   static Color get sheet => light ? const Color(0xFFF8F7FA) : const Color(0xFF1C1830);
@@ -98,7 +98,21 @@ class AppThemeData {
 
   /// kawarp (flowing cover colours), cover_static, cover_fullbleed, solid, accent_gradient.
   final String background;
+
+  /// What the desktop app shows behind its pages: same as Now Playing, static, accent, solid.
+  final String pageBg;
+
+  /// How bright the art is behind the pages (the desktop's page_dim, 0–1).
+  final double pageDim;
+
+  /// How fast and how much the flowing colours move.
+  final double speed;
+  final double intensity;
+
+  /// Seconds the colours take to change to the next song's.
+  final double crossfade;
   final int? solid;
+  final int? solidLight;
   final double npDim;
   final double saturation;
   final double dimAlpha;
@@ -121,7 +135,13 @@ class AppThemeData {
     required this.accent,
     required this.accentFromCover,
     required this.background,
+    required this.pageBg,
+    required this.pageDim,
+    required this.speed,
+    required this.intensity,
+    required this.crossfade,
     required this.solid,
+    required this.solidLight,
     required this.npDim,
     required this.saturation,
     required this.dimAlpha,
@@ -138,7 +158,7 @@ class AppThemeData {
   });
 
   /// The pages' background in dark mode.
-  int get pageColor => (background == 'solid' || background == 'accent_gradient') && solid != null ? solid! : (solid ?? 0xFF0D0B16);
+  int get pageColor => solid ?? 0xFF030303;
 }
 
 ThemeData ytunesTheme() {

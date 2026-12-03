@@ -71,6 +71,10 @@ class Settings extends ChangeNotifier {
   /// Android: bars moving with the music under Now Playing's cover.
   bool visualizer = false;
 
+  /// How bright the song's colours are behind the pages (the desktop's background
+  /// brightness): 1 is the theme's own.
+  double bgBrightness = 1.0;
+
   /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
   double transparency = 0.5;
 
@@ -121,6 +125,7 @@ class Settings extends ChangeNotifier {
       eqGains = [for (final g in (j['eqGains'] as List? ?? const [])) (g as num).toDouble()];
       loudness = (j['loudness'] is num ? (j['loudness'] as num).toDouble() : 0.0).clamp(0.0, 12.0).toDouble();
       crossfade = (j['crossfade'] is int ? j['crossfade'] as int : 0).clamp(0, 12).toInt();
+      bgBrightness = (j['bgBrightness'] is num ? (j['bgBrightness'] as num).toDouble() : 1.0).clamp(0.4, 1.8).toDouble();
       transparency = (j['transparency'] is num ? (j['transparency'] as num).toDouble() : 0.5).clamp(0.0, 1.0).toDouble();
       translateLyrics = j['translateLyrics'] == true;
       if (j['translateTo'] is String) translateTo = j['translateTo'] as String;
@@ -147,6 +152,7 @@ class Settings extends ChangeNotifier {
         'history': history,
         'contentLanguage': contentLanguage,
         'transparency': transparency,
+        'bgBrightness': bgBrightness,
         'sponsorBlock': sponsorBlock,
         'listenBrainz': listenBrainz,
         'listenBrainzToken': listenBrainzToken,

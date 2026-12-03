@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -15,6 +16,7 @@ import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
 import 'downloads.dart';
+import 'palette.dart';
 import 'services.dart';
 import 'settings.dart';
 import 'store.dart';
@@ -33,6 +35,7 @@ class PlayerController extends ChangeNotifier {
         }
       }
       _wake(s.playing);
+      if (!s.playing) _saveResume();
       notifyListeners();
     });
     _tick = player.createPositionStream(minPeriod: const Duration(milliseconds: 100), maxPeriod: const Duration(milliseconds: 200)).listen(_onPosition);
@@ -85,6 +88,7 @@ class PlayerController extends ChangeNotifier {
 
   void _onPosition(Duration pos) {
     final ms = pos.inMilliseconds;
+    if (player.playing && DateTime.now().difference(_savedAt) > const Duration(seconds: 10)) _saveResume();
     // ListenBrainz: a listen once half the song, or four minutes, has played.
     final t = current;
     if (!_scrobbled && t != null && player.playing) {
@@ -467,7 +471,60 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------- resume
+
+  /// Where the last session stopped: its queue, song and point, shown (paused) at launch.
+  Duration _resumeAt = Duration.zero;
+  bool _restored = false;
+  DateTime _savedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<File> _resumeFile() async => File('${(await getApplicationSupportDirectory()).path}/resume.json');
+
+  Future<void> restore() async {
+    try {
+      final f = await _resumeFile();
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString());
+      final q = [for (final t in (j['queue'] as List? ?? const [])) Track.fromJson(t)].whereType<Track>().toList();
+      final i = j['index'] is int ? j['index'] as int : -1;
+      if (q.isEmpty || i < 0 || i >= q.length) return;
+      queue
+        ..clear()
+        ..addAll(q);
+      index = i;
+      _resumeAt = Duration(milliseconds: j['position'] is int ? j['position'] as int : 0);
+      _restored = true;
+      final t = queue[i];
+      Look.instance.coverChanged(t.art(226) ?? t.thumb);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _saveResume() async {
+    final t = current;
+    if (t == null) return;
+    _savedAt = DateTime.now();
+    try {
+      // The songs around this one, up to 200.
+      final from = (index - 50).clamp(0, queue.length).toInt();
+      final to = (index + 150).clamp(0, queue.length).toInt();
+      await (await _resumeFile()).writeAsString(jsonEncode({
+        'queue': [for (final x in queue.sublist(from, to)) x.toJson()],
+        'index': index - from,
+        'position': _restored ? _resumeAt.inMilliseconds : player.position.inMilliseconds,
+      }));
+    } catch (_) {}
+  }
+
+  /// The position shown for a restored song that hasn't been loaded yet.
+  Duration? get restoredPosition => _restored ? _resumeAt : null;
+
   Future<void> toggle() async {
+    if (_restored) {
+      _restored = false;
+      await _playAt(index, startAt: _resumeAt);
+      return;
+    }
     if (player.playing) {
       await player.pause();
     } else {
@@ -519,8 +576,9 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _playAt(int i) async {
+  Future<void> _playAt(int i, {Duration? startAt}) async {
     if (i < 0 || i >= queue.length) return;
+    _restored = false;
     final load = ++_load;
     index = i;
     loading = true;
@@ -533,6 +591,7 @@ class PlayerController extends ChangeNotifier {
     final t = queue[i];
     Store.instance.played(t);
     Look.instance.coverChanged(t.art(226) ?? t.thumb);
+    CoverPalette.of(t.art(226) ?? t.thumb);
     _startedAt = DateTime.now();
     _scrobbled = false;
     ListenBrainz.playingNow(t);
@@ -565,6 +624,8 @@ class PlayerController extends ChangeNotifier {
       loading = false;
       notifyListeners();
       if (Platform.isAndroid && Settings.instance.eqOn) applyEq();
+      if (startAt != null && startAt > const Duration(seconds: 2)) await player.seek(startAt);
+      _saveResume();
       await player.play();
     } catch (e) {
       if (load != _load) return;

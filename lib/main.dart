@@ -36,6 +36,7 @@ Future<void> main() async {
   Look.instance.refresh();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   PlayerController.instance.applySettings();
+  await PlayerController.instance.restore();
   if (Account.instance.signedIn) afterSignIn();
   Future.delayed(const Duration(seconds: 8), Downloads.instance.syncPlaylists);
   runApp(const YtunesApp());

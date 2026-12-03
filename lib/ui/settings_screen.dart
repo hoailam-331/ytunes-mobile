@@ -16,7 +16,7 @@ import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.7.0';
+const appVersion = '0.8.0';
 
 /// A new version is out: what's new, and where to get it.
 void showUpdate(BuildContext context, Release r) {
@@ -182,6 +182,15 @@ class SettingsScreen extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: Text(tr('transparency_desc'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
+                _Slider(
+                  label: tr('bg_brightness'),
+                  value: s.bgBrightness,
+                  min: 0.4,
+                  max: 1.8,
+                  divisions: 14,
+                  show: '${(s.bgBrightness * 100).round()}%',
+                  onChanged: (v) => s.update((s) => s.bgBrightness = (v * 10).round() / 10),
                 ),
               ]),
               _Group(title: tr('playback'), children: [

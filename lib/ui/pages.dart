@@ -9,6 +9,7 @@ import '../downloads.dart';
 import '../player.dart';
 import '../strings.dart';
 import '../theme.dart';
+import 'backdrop.dart';
 import 'widgets.dart';
 
 /// A page with a round glass back button floating over its content.
@@ -23,8 +24,7 @@ class DetailScaffold extends StatelessWidget {
     final top = MediaQuery.paddingOf(context).top;
     return Scaffold(
       backgroundColor: Brand.background,
-      body: Aurora(
-        tint: tint,
+      body: AppBackdrop(
         child: Stack(
           children: [
             Positioned.fill(child: child),

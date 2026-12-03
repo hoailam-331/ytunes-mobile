@@ -309,6 +309,7 @@ const _strings = <String, List<String>>{
   'text_size': ['Text size', 'Cỡ chữ'],
   'by': ['by', 'bởi'],
   'in_use': ['In use', 'Đang dùng'],
+  'bg_brightness': ['Background brightness', 'Độ sáng nền'],
   'song': ['Song', 'Bài hát'],
   'video': ['Video', 'Video'],
   'recognize': ['Recognize Song', 'Nhận diện bài hát'],
