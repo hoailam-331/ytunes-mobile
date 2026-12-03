@@ -97,6 +97,17 @@ Future<Release?> newerRelease(String current) async {
   }
 }
 
+/// The notes of the release for [version], if there is one.
+Future<String?> releaseNotes(String version) async {
+  try {
+    final v = await _json('GET', Uri.parse('https://api.github.com/repos/hoailam-331/ytunes-mobile/releases/tags/v$version'), headers: {'Accept': 'application/vnd.github+json'});
+    final body = v is Map ? v['body'] : null;
+    return body is String && body.trim().isNotEmpty ? body : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 bool _newer(String a, String b) {
   List<int> parts(String s) => s.split(RegExp(r'[.+-]')).map((p) => int.tryParse(p) ?? 0).toList();
   final x = parts(a), y = parts(b);

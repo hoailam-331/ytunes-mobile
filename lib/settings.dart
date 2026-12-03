@@ -81,6 +81,16 @@ class Settings extends ChangeNotifier {
   /// brightness): 1 is the theme's own.
   double bgBrightness = 1.0;
 
+  /// Podcasts on Home, in search and in the library.
+  bool showPodcasts = true;
+
+  /// Now Playing's Comments tab; and writing, replying and liking there (signed in).
+  bool showComments = true;
+  bool writeComments = false;
+
+  /// The last version opened, for "What's new".
+  String lastVersion = '';
+
   /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
   double transparency = 0.5;
 
@@ -116,6 +126,10 @@ class Settings extends ChangeNotifier {
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
       sponsorBlock = j['sponsorBlock'] != false;
+      showPodcasts = j['showPodcasts'] != false;
+      showComments = j['showComments'] != false;
+      writeComments = j['writeComments'] == true;
+      lastVersion = j['lastVersion'] is String ? j['lastVersion'] as String : '';
       listenBrainz = j['listenBrainz'] == true;
       listenBrainzToken = j['listenBrainzToken'] is String ? j['listenBrainzToken'] as String : '';
       listenBrainzUser = j['listenBrainzUser'] is String ? j['listenBrainzUser'] as String : '';
@@ -162,6 +176,10 @@ class Settings extends ChangeNotifier {
         'transparency': transparency,
         'bgBrightness': bgBrightness,
         'sponsorBlock': sponsorBlock,
+        'showPodcasts': showPodcasts,
+        'showComments': showComments,
+        'writeComments': writeComments,
+        'lastVersion': lastVersion,
         'listenBrainz': listenBrainz,
         'listenBrainzToken': listenBrainzToken,
         'listenBrainzUser': listenBrainzUser,

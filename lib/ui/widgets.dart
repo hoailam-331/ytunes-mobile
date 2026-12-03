@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../api/account.dart';
+import '../api/extra.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
 import '../downloads.dart';
@@ -74,10 +76,44 @@ void toast(BuildContext context, String text, {IconData icon = Icons.check_circl
       children: [
         Icon(icon, color: Brand.accentText, size: 20),
         const SizedBox(width: 10),
-        Flexible(child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600))),
+        Flexible(child: Text(text, style: TextStyle(color: Brand.text, fontWeight: FontWeight.w600))),
       ],
     ),
   ));
+}
+
+/// A toast with Undo, for what has no button to take it back. [commit] runs once the
+/// toast goes without Undo (so YouTube Music is told only then); [undo] puts it back.
+void undoToast(BuildContext context, String text, {required VoidCallback undo, Future<void> Function()? commit}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) {
+    commit?.call();
+    return;
+  }
+  messenger.hideCurrentSnackBar();
+  var undone = false;
+  messenger
+      .showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Brand.sheet,
+        margin: const EdgeInsets.fromLTRB(24, 0, 24, 150),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        duration: const Duration(seconds: 5),
+        content: Text(text, style: TextStyle(color: Brand.text, fontWeight: FontWeight.w600)),
+        action: SnackBarAction(
+          label: tr('undo'),
+          textColor: Brand.accentText,
+          onPressed: () {
+            undone = true;
+            HapticFeedback.selectionClick();
+            undo();
+          },
+        ),
+      ))
+      .closed
+      .then((_) {
+    if (!undone) commit?.call();
+  });
 }
 
 /// The songs a list shows: without explicit ones when Settings hides them.
@@ -86,9 +122,12 @@ List<Track> visible(List<Track> tracks) => Settings.instance.hideExplicit ? trac
 /// Loved: liked on YouTube Music when signed in, a favorite on the phone otherwise.
 bool isLoved(Track t) => Account.instance.signedIn ? Account.instance.liked.contains(t.id) : Store.instance.isFavorite(t.id);
 
-Future<void> toggleLove(BuildContext context, Track t) async {
+Future<void> toggleLove(BuildContext context, Track t, {bool offerUndo = true}) async {
   HapticFeedback.lightImpact();
   final on = !isLoved(t);
+  if (!on && offerUndo && context.mounted) {
+    undoToast(context, tr('unliked'), undo: () => toggleLove(context, t, offerUndo: false));
+  }
   if (on != Store.instance.isFavorite(t.id)) Store.instance.toggleFavorite(t);
   if (!Account.instance.signedIn) return;
   try {
@@ -238,7 +277,7 @@ void showSleepTimer(BuildContext context) {
 
 /// The menu a song opens on a long press or its ellipsis: queue, love, playlists, go to.
 /// In a playlist of the account's own, [playlistId] and [onRemoved] add Remove.
-void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallback? onRemoved, bool nowPlaying = false}) {
+void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallback? onRemoved, VoidCallback? onRestored, bool nowPlaying = false}) {
   HapticFeedback.mediumImpact();
   final p = PlayerController.instance;
   final loved = isLoved(t);
@@ -286,15 +325,28 @@ void showTrackMenu(BuildContext context, Track t, {String? playlistId, VoidCallb
               if (signedIn) item(Icons.thumb_down_alt_outlined, tr('dislike'), () => attempt(context, () => YtMusic.instance.dislike(t.id), done: tr('dislike'))),
               item(Icons.radio_rounded, tr('start_station'), () => p.station(t)),
               if (playlistId != null && onRemoved != null)
-                item(Icons.remove_circle_outline_rounded, tr('remove_from_playlist'), () async {
-                  if (await attempt(context, () => YtMusic.instance.removeFromPlaylist(playlistId, t), done: tr('removed'))) onRemoved();
+                item(Icons.remove_circle_outline_rounded, tr('remove_from_playlist'), () {
+                  onRemoved();
+                  undoToast(
+                    context,
+                    tr('removed'),
+                    undo: () => onRestored?.call(),
+                    commit: () => YtMusic.instance.removeFromPlaylist(playlistId, t).catchError((_) => onRestored?.call()),
+                  );
                 }, color: const Color(0xFFFF6B6B)),
               _downloadItem(t, item),
               if (nowPlaying) item(Icons.bedtime_rounded, tr('sleep_timer'), () => showSleepTimer(context)),
               if (nowPlaying && p.loopA == null) item(Icons.repeat_on_rounded, tr('loop_set_a'), p.setLoopA),
               if (nowPlaying && p.loopA != null && p.loopB == null) item(Icons.repeat_on_rounded, tr('loop_set_b'), p.setLoopB),
               if (nowPlaying && p.loopA != null) item(Icons.repeat_rounded, tr('loop_off'), p.clearLoop),
-              if (t.albumId != null)
+              if (t.episode && t.albumId != null)
+                item(Icons.podcasts_rounded, tr('go_show'), () {
+                  final nav = Navigator.of(context);
+                  if (nowPlaying) nav.pop();
+                  nav.push(MaterialPageRoute(builder: (_) => CollectionPage.playlist(MusicCard(title: t.album ?? '', subtitle: '', kind: CardKind.playlist, id: t.albumId!, thumb: t.thumb))));
+                }),
+              item(Icons.ios_share_rounded, tr('share'), () => SharePlus.instance.share(ShareParams(text: '${t.title} — ${t.artists}\n${shareLink(t)}'))),
+              if (t.albumId != null && !t.episode)
                 item(Icons.album_rounded, tr('go_album'), () {
                   final nav = Navigator.of(context);
                   if (nowPlaying) nav.pop();
@@ -373,8 +425,9 @@ class TrackTile extends StatelessWidget {
   final int? number;
   final String? playlistId;
   final VoidCallback? onRemoved;
+  final VoidCallback? onRestored;
 
-  const TrackTile({super.key, required this.track, required this.tracks, required this.index, this.showArt = true, this.number, this.playlistId, this.onRemoved});
+  const TrackTile({super.key, required this.track, required this.tracks, required this.index, this.showArt = true, this.number, this.playlistId, this.onRemoved, this.onRestored});
 
   @override
   Widget build(BuildContext context) {
@@ -388,7 +441,7 @@ class TrackTile extends StatelessWidget {
             HapticFeedback.selectionClick();
             p.playAll(tracks, index);
           },
-          onLongPress: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved),
+          onLongPress: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved, onRestored: onRestored),
           child: Padding(
             padding: const EdgeInsets.only(left: 16),
             child: Row(
@@ -435,7 +488,7 @@ class TrackTile extends StatelessWidget {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.more_horiz_rounded, color: Brand.textDim),
-                          onPressed: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved),
+                          onPressed: () => showTrackMenu(context, track, playlistId: playlistId, onRemoved: onRemoved, onRestored: onRestored),
                         ),
                       ],
                     ),

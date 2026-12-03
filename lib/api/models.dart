@@ -16,7 +16,10 @@ class Track {
   /// This song's place in a playlist, needed to remove or move it there.
   final String? setVideoId;
 
-  const Track({required this.id, required this.title, this.artists = '', this.album, this.seconds, this.thumb, this.artistId, this.albumId, this.explicit = false, this.setVideoId});
+  /// A podcast episode ([album] is its show, [albumId] the show's page).
+  final bool episode;
+
+  const Track({required this.id, required this.title, this.artists = '', this.album, this.seconds, this.thumb, this.artistId, this.albumId, this.explicit = false, this.setVideoId, this.episode = false});
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -28,6 +31,7 @@ class Track {
         if (artistId != null) 'artistId': artistId,
         if (albumId != null) 'albumId': albumId,
         if (explicit) 'explicit': true,
+        if (episode) 'episode': true,
       };
 
   static Track? fromJson(dynamic j) {
@@ -46,6 +50,7 @@ class Track {
       artistId: s('artistId'),
       albumId: s('albumId'),
       explicit: j['explicit'] == true,
+      episode: j['episode'] == true,
     );
   }
 
@@ -84,7 +89,10 @@ class Shelf {
   final List<Track> songs;
   final List<MusicCard> cards;
 
-  const Shelf({required this.title, this.songs = const [], this.cards = const []});
+  /// Podcast shows or episodes, hidden when Settings hides podcasts.
+  final bool podcast;
+
+  const Shelf({required this.title, this.songs = const [], this.cards = const [], this.podcast = false});
 
   bool get isEmpty => songs.isEmpty && cards.isEmpty;
 }

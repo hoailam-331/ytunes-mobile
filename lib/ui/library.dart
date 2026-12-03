@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../api/account.dart';
+import '../api/extra.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
 import '../downloads.dart';
+import '../settings.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
@@ -61,6 +63,8 @@ class LibraryScreen extends StatelessWidget {
                       _Row(icon: Icons.mic_external_on_rounded, label: tr('artists'), onTap: () => go(CardGridPage(title: tr('artists'), load: YtMusic.instance.libraryArtists))),
                       _Row(icon: Icons.album_rounded, label: tr('albums'), onTap: () => go(CardGridPage(title: tr('albums'), load: YtMusic.instance.libraryAlbums))),
                       _Row(icon: Icons.favorite_rounded, label: tr('liked_songs'), onTap: () => go(LoadingSongsPage(title: tr('liked_songs'), load: YtMusic.instance.likedSongs))),
+                      if (Settings.instance.showPodcasts)
+                        _Row(icon: Icons.podcasts_rounded, label: tr('podcasts'), onTap: () => go(CardGridPage(title: tr('podcasts'), load: libraryPodcasts))),
                       _Row(icon: Icons.history_rounded, label: tr('history'), onTap: () => go(LoadingSongsPage(title: tr('history'), load: YtMusic.instance.history))),
                       _Row(icon: Icons.cloud_upload_rounded, label: tr('uploads'), onTap: () => go(LoadingSongsPage(title: tr('uploads'), load: YtMusic.instance.uploads))),
                       SectionHeader(tr('on_this_phone')),

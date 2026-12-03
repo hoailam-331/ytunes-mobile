@@ -16,7 +16,95 @@ import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.9.0';
+const appVersion = '0.10.0';
+
+/// A release's notes, as GitHub writes them: headings, paragraphs, bullets, **bold**,
+/// `code` and [links](…).
+class ReleaseNotes extends StatelessWidget {
+  final String text;
+
+  const ReleaseNotes(this.text, {super.key});
+
+  List<InlineSpan> _inline(String s, TextStyle base) {
+    final out = <InlineSpan>[];
+    final re = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)');
+    var pos = 0;
+    for (final m in re.allMatches(s)) {
+      if (m.start > pos) out.add(TextSpan(text: s.substring(pos, m.start), style: base));
+      if (m.group(1) != null) {
+        out.add(TextSpan(text: m.group(1), style: base.copyWith(fontWeight: FontWeight.w700)));
+      } else if (m.group(2) != null) {
+        out.add(TextSpan(text: m.group(2), style: base.copyWith(fontFamily: 'monospace', backgroundColor: Brand.fill)));
+      } else {
+        out.add(TextSpan(text: m.group(3), style: base.copyWith(color: Brand.accentText, decoration: TextDecoration.underline)));
+      }
+      pos = m.end;
+    }
+    if (pos < s.length) out.add(TextSpan(text: s.substring(pos), style: base));
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(color: Brand.text, fontSize: 14, height: 1.35);
+    final children = <Widget>[];
+    for (final raw in text.split('\n')) {
+      final l = raw.trimRight();
+      if (l.trim().isEmpty) {
+        children.add(const SizedBox(height: 6));
+      } else if (l.startsWith('#')) {
+        final level = l.indexOf(' ');
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 2),
+          child: Text.rich(TextSpan(children: _inline(l.substring(level + 1), base.copyWith(fontWeight: FontWeight.w700, fontSize: level <= 2 ? 17 : 15)))),
+        ));
+      } else if (RegExp(r'^\s*[-*] ').hasMatch(l)) {
+        final indent = l.length - l.trimLeft().length;
+        children.add(Padding(
+          padding: EdgeInsets.only(left: 6.0 + indent * 4, top: 2),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('•  ', style: base.copyWith(color: Brand.accentText)),
+            Expanded(child: Text.rich(TextSpan(children: _inline(l.trimLeft().substring(2), base)))),
+          ]),
+        ));
+      } else {
+        children.add(Text.rich(TextSpan(children: _inline(l, base))));
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+  }
+}
+
+/// After an update: what's new in this version, once.
+Future<void> showWhatsNew(BuildContext context) async {
+  final s = Settings.instance;
+  final last = s.lastVersion;
+  if (last == appVersion) return;
+  s.update((s) => s.lastVersion = appVersion);
+  if (last.isEmpty) return;
+  final notes = await releaseNotes(appVersion);
+  if (notes == null || !context.mounted) return;
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Brand.sheet,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (sheet) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.6,
+      maxChildSize: 0.92,
+      builder: (context, scroll) => ListView(
+        controller: scroll,
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 30),
+        children: [
+          Text('${tr('whats_new')} · $appVersion', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Brand.text)),
+          const SizedBox(height: 12),
+          ReleaseNotes(notes),
+        ],
+      ),
+    ),
+  );
+}
 
 /// A new version is out: what's new, and where to get it.
 void showUpdate(BuildContext context, Release r) {
@@ -25,7 +113,7 @@ void showUpdate(BuildContext context, Release r) {
     builder: (d) => AlertDialog(
       backgroundColor: Brand.sheet,
       title: Text('${tr('update_available')} ${r.version}'),
-      content: SingleChildScrollView(child: Text(r.notes.isEmpty ? tr('update_desc') : r.notes, style: TextStyle(color: Brand.textDim))),
+      content: SingleChildScrollView(child: r.notes.isEmpty ? Text(tr('update_desc'), style: TextStyle(color: Brand.textDim)) : ReleaseNotes(r.notes)),
       actions: [
         TextButton(onPressed: () => Navigator.of(d).pop(), child: Text(tr('later'))),
         FilledButton(
@@ -287,6 +375,10 @@ class SettingsScreen extends StatelessWidget {
               ]),
               _Group(title: tr('content'), children: [
                 _Switch(label: tr('hide_explicit'), detail: tr('hide_explicit_desc'), value: s.hideExplicit, onChanged: (v) => s.update((s) => s.hideExplicit = v)),
+                _Switch(label: tr('show_podcasts'), value: s.showPodcasts, onChanged: (v) => s.update((s) => s.showPodcasts = v)),
+                _Switch(label: tr('show_comments'), value: s.showComments, onChanged: (v) => s.update((s) => s.showComments = v)),
+                if (s.showComments)
+                  _Switch(label: tr('write_comments'), detail: tr('write_comments_desc'), value: s.writeComments, onChanged: (v) => s.update((s) => s.writeComments = v)),
                 _Switch(label: tr('report_history'), detail: tr('report_history_desc'), value: s.history, onChanged: (v) => s.update((s) => s.history = v)),
               ]),
               ListenableBuilder(

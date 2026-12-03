@@ -6,6 +6,10 @@ import '../api/account.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
 import '../downloads.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import '../api/extra.dart';
+import 'list_tools.dart';
 import '../player.dart';
 import '../strings.dart';
 import '../theme.dart';
@@ -70,6 +74,15 @@ class _CollectionPageState extends State<CollectionPage> {
   String? _renamed;
   bool? _saved;
 
+  /// Find in the list, and its order.
+  String _query = '';
+  bool _finding = false;
+  SongSort _sort = SongSort.original;
+
+  /// Dragging songs into a new order (own playlists); the order once moved.
+  bool _reordering = false;
+  List<Track>? _order;
+
   Future<void> _menu(Collection c) async {
     final id = c.playlistId;
     if (id == null) return;
@@ -81,8 +94,13 @@ class _CollectionPageState extends State<CollectionPage> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 8),
           ListTile(leading: const Icon(Icons.library_add_rounded), title: Text(tr('add_to_playlist')), onTap: () => Navigator.of(sheet).pop('add')),
+          ListTile(leading: const Icon(Icons.ios_share_rounded), title: Text(tr('share')), onTap: () => Navigator.of(sheet).pop('share')),
           if (c.editable) ...[
-            ListTile(leading: const Icon(Icons.edit_rounded), title: Text(tr('rename')), onTap: () => Navigator.of(sheet).pop('rename')),
+            ListTile(leading: const Icon(Icons.edit_rounded), title: Text(tr('edit_details')), onTap: () => Navigator.of(sheet).pop('edit')),
+            ListTile(leading: const Icon(Icons.swap_vert_rounded), title: Text(tr('reorder')), onTap: () => Navigator.of(sheet).pop('reorder')),
+            ListTile(leading: const Icon(Icons.image_rounded), title: Text(tr('change_cover')), onTap: () => Navigator.of(sheet).pop('cover')),
+            ListTile(leading: const Icon(Icons.hide_image_rounded), title: Text(tr('remove_cover')), onTap: () => Navigator.of(sheet).pop('nocover')),
+            ListTile(leading: const Icon(Icons.group_add_rounded), title: Text(tr('collaborate')), onTap: () => Navigator.of(sheet).pop('collab')),
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFF6B6B)),
               title: Text(tr('delete_playlist'), style: const TextStyle(color: Color(0xFFFF6B6B))),
@@ -97,10 +115,36 @@ class _CollectionPageState extends State<CollectionPage> {
     switch (choice) {
       case 'add':
         await showAddToPlaylist(context, visible(c.tracks));
-      case 'rename':
-        final name = await askText(context, tr('rename'), initial: _renamed ?? c.title);
-        if (name == null || !mounted) return;
-        if (await attempt(context, () => YtMusic.instance.editPlaylist(id, title: name))) setState(() => _renamed = name);
+      case 'share':
+        final link = id.startsWith('MPSP') ? 'https://music.youtube.com/browse/$id' : 'https://music.youtube.com/playlist?list=$id';
+        await SharePlus.instance.share(ShareParams(text: '${_renamed ?? c.title}\n$link'));
+      case 'edit':
+        final r = await showEditPlaylist(context, title: _renamed ?? c.title, description: c.description);
+        if (r == null || !mounted) return;
+        if (await attempt(context, () => YtMusic.instance.editPlaylist(id, title: r.$1, description: r.$2, privacy: r.$3), done: tr('saved'))) {
+          setState(() {
+            _renamed = r.$1;
+            _load();
+          });
+        }
+      case 'reorder':
+        setState(() {
+          _reordering = true;
+          _finding = false;
+          _query = '';
+          _sort = SongSort.original;
+        });
+      case 'cover':
+        final picked = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1200, maxHeight: 1200, imageQuality: 88);
+        if (picked == null || !mounted) return;
+        final bytes = await picked.readAsBytes();
+        if (!mounted) return;
+        toast(context, tr('uploading'), icon: Icons.cloud_upload_rounded);
+        if (await attempt(context, () => setPlaylistCover(id, bytes), done: tr('saved')) && mounted) setState(_load);
+      case 'nocover':
+        if (await attempt(context, () => removePlaylistCover(id), done: tr('saved')) && mounted) setState(_load);
+      case 'collab':
+        await showCollaboration(context, id);
       case 'delete':
         final ok = await showDialog<bool>(
           context: context,
@@ -114,7 +158,10 @@ class _CollectionPageState extends State<CollectionPage> {
           ),
         );
         if (ok != true || !mounted) return;
-        if (await attempt(context, () => YtMusic.instance.deletePlaylist(id), done: tr('removed')) && mounted) Navigator.of(context).pop();
+        // Gone at once; YouTube Music is told when the Undo toast goes.
+        final messengerContext = Navigator.of(context).context;
+        Navigator.of(context).pop();
+        undoToast(messengerContext, tr('playlist_deleted'), undo: () {}, commit: () => YtMusic.instance.deletePlaylist(id));
     }
   }
 
@@ -139,7 +186,8 @@ class _CollectionPageState extends State<CollectionPage> {
             return Loading(error: snap.error, retry: () => setState(_load));
           }
           final c = snap.data!;
-          final tracks = visible(c.tracks).where((t) => !_removed.contains(t.setVideoId ?? t.id)).toList();
+          final all = visible(_order ?? c.tracks).where((t) => !_removed.contains(t.setVideoId ?? t.id)).toList();
+          final tracks = sortAndFind(all, _query, _sort);
           final minutes = tracks.fold<int>(0, (s, t) => s + (t.seconds ?? 0)) ~/ 60;
           final signedIn = Account.instance.signedIn;
           final parts = c.subtitle.split(' • ');
@@ -228,8 +276,50 @@ class _CollectionPageState extends State<CollectionPage> {
               const SizedBox(height: 18),
               PlayShuffle(tracks: tracks),
               const SizedBox(height: 14),
+              FindBar(
+                open: _finding,
+                query: _query,
+                sort: _sort,
+                onOpen: (v) => setState(() {
+                  _finding = v;
+                  if (!v) _query = '';
+                }),
+                onQuery: (q) => setState(() => _query = q),
+                onSort: (v) => setState(() => _sort = v),
+                trailing: _reordering
+                    ? TextButton(onPressed: () => setState(() => _reordering = false), child: Text(tr('done'), style: TextStyle(color: Brand.accentText, fontWeight: FontWeight.w700)))
+                    : null,
+              ),
+              if (_reordering)
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: all.length,
+                  onReorder: (from, to) async {
+                    final list = List.of(all);
+                    final moved = list.removeAt(from);
+                    final at = to > from ? to - 1 : to;
+                    list.insert(at, moved);
+                    final before = at + 1 < list.length ? list[at + 1] : null;
+                    setState(() => _order = list);
+                    final ok = await attempt(context, () => YtMusic.instance.moveInPlaylist(c.playlistId!, moved, before));
+                    if (!ok && mounted) setState(() => _order = null);
+                  },
+                  itemBuilder: (context, i) => SizedBox(
+                    key: ValueKey('r${all[i].setVideoId ?? all[i].id}$i'),
+                    height: 62,
+                    child: Row(children: [
+                      Expanded(child: TrackTile(track: all[i], tracks: all, index: i)),
+                      ReorderableDragStartListener(index: i, child: Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.drag_handle_rounded, color: Brand.textDim))),
+                    ]),
+                  ),
+                ),
+              if (!_reordering)
               for (var i = 0; i < tracks.length; i++)
-                SizedBox(
+                Arrive(
+                  index: i,
+                  child: SizedBox(
                   height: widget.isAlbum ? 54 : 66,
                   child: TrackTile(
                     track: tracks[i],
@@ -238,7 +328,13 @@ class _CollectionPageState extends State<CollectionPage> {
                     showArt: !widget.isAlbum,
                     playlistId: c.editable ? c.playlistId : null,
                     onRemoved: c.editable ? () => setState(() => _removed.add(tracks[i].setVideoId ?? tracks[i].id)) : null,
+                    onRestored: c.editable
+                        ? () {
+                            if (mounted) setState(() => _removed.remove(tracks[i].setVideoId ?? tracks[i].id));
+                          }
+                        : null,
                   ),
+                ),
                 ),
               if (tracks.isNotEmpty)
                 Padding(
@@ -382,17 +478,46 @@ class SongListPage extends StatelessWidget {
   const SongListPage({super.key, required this.title, required this.tracks});
 
   @override
+  Widget build(BuildContext context) => _SongList(title: title, tracks: tracks);
+}
+
+class _SongList extends StatefulWidget {
+  final String title;
+  final List<Track> tracks;
+
+  const _SongList({required this.title, required this.tracks});
+
+  @override
+  State<_SongList> createState() => _SongListState();
+}
+
+class _SongListState extends State<_SongList> {
+  String _query = '';
+  bool _finding = false;
+  SongSort _sort = SongSort.original;
+
+  @override
   Widget build(BuildContext context) {
-    final shown = visible(tracks);
+    final shown = sortAndFind(visible(widget.tracks), _query, _sort);
     return DetailScaffold(
       child: ListView(
         padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 58, bottom: _bottomPad(context)),
         children: [
-          LargeTitle(title),
+          LargeTitle(widget.title),
           const SizedBox(height: 10),
           PlayShuffle(tracks: shown),
-          const SizedBox(height: 10),
-          for (var i = 0; i < shown.length; i++) SizedBox(height: 66, child: TrackTile(track: shown[i], tracks: shown, index: i)),
+          FindBar(
+            open: _finding,
+            query: _query,
+            sort: _sort,
+            onOpen: (v) => setState(() {
+              _finding = v;
+              if (!v) _query = '';
+            }),
+            onQuery: (q) => setState(() => _query = q),
+            onSort: (v) => setState(() => _sort = v),
+          ),
+          for (var i = 0; i < shown.length; i++) Arrive(index: i, child: SizedBox(height: 66, child: TrackTile(track: shown[i], tracks: shown, index: i))),
         ],
       ),
     );
@@ -510,8 +635,17 @@ class _CardGridPageState extends State<CardGridPage> {
 
 
 /// Downloaded songs: what's on the phone, what's downloading, and the space it takes.
-class DownloadsPage extends StatelessWidget {
+class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key});
+
+  @override
+  State<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends State<DownloadsPage> {
+  String _query = '';
+  bool _finding = false;
+  SongSort _sort = SongSort.original;
 
   @override
   Widget build(BuildContext context) {
@@ -520,7 +654,7 @@ class DownloadsPage extends StatelessWidget {
         listenable: Downloads.instance,
         builder: (context, _) {
           final d = Downloads.instance;
-          final done = d.done.map((e) => e.track).toList();
+          final done = sortAndFind(d.done.map((e) => e.track).toList(), _query, _sort);
           final pending = d.pending;
           final mb = d.totalBytes / (1024 * 1024);
           return ListView(
@@ -556,7 +690,19 @@ class DownloadsPage extends StatelessWidget {
                     trailing: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => d.stopKeeping(p.key)),
                   ),
               ],
-              if (done.isNotEmpty) SectionHeader(tr('songs')),
+              if (done.isNotEmpty || _query.isNotEmpty) SectionHeader(tr('songs')),
+              if (d.done.isNotEmpty)
+                FindBar(
+                  open: _finding,
+                  query: _query,
+                  sort: _sort,
+                  onOpen: (v) => setState(() {
+                    _finding = v;
+                    if (!v) _query = '';
+                  }),
+                  onQuery: (q) => setState(() => _query = q),
+                  onSort: (v) => setState(() => _sort = v),
+                ),
               for (var i = 0; i < done.length; i++)
                 Dismissible(
                   key: ValueKey('dl${done[i].id}'),

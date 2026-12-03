@@ -11,6 +11,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'api/account.dart';
+import 'api/extra.dart';
 import 'api/lyrics.dart';
 import 'api/models.dart';
 import 'api/stream.dart';
@@ -694,6 +696,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _saveResume() async {
     final t = current;
     if (t == null) return;
+    _noteLong();
     _savedAt = DateTime.now();
     try {
       // The songs around this one, up to 200.
@@ -705,6 +708,40 @@ class PlayerController extends ChangeNotifier {
         'position': _restored ? _resumeAt.inMilliseconds : position.inMilliseconds,
       }));
     } catch (_) {}
+  }
+
+  /// Long tracks (podcast episodes, long mixes) pick up where they were left.
+  final Map<String, int> _longAt = {};
+  bool _longLoaded = false;
+
+  Future<File> _longFile() async => File('${(await getApplicationSupportDirectory()).path}/positions.json');
+
+  Future<void> _loadLong() async {
+    if (_longLoaded) return;
+    _longLoaded = true;
+    try {
+      final j = jsonDecode(await (await _longFile()).readAsString()) as Map;
+      j.forEach((k, v) => v is int ? _longAt['$k'] = v : null);
+    } catch (_) {}
+  }
+
+  bool _isLong(Track t) => t.episode || (t.seconds ?? 0) >= 600 || (duration?.inSeconds ?? 0) >= 600;
+
+  void _noteLong() {
+    final t = current;
+    if (t == null || !_isLong(t)) return;
+    final pos = position.inMilliseconds;
+    final total = duration?.inMilliseconds ?? (t.seconds ?? 0) * 1000;
+    if (total > 0 && total - pos < 30000) {
+      _longAt.remove(t.id);
+    } else if (pos > 30000) {
+      _longAt[t.id] = pos;
+    }
+    // The newest 200.
+    while (_longAt.length > 200) {
+      _longAt.remove(_longAt.keys.first);
+    }
+    _longFile().then((f) => f.writeAsString(jsonEncode(_longAt))).catchError((_) => File(''));
   }
 
   /// The position shown for a restored song that hasn't been loaded yet.
@@ -760,16 +797,31 @@ class PlayerController extends ChangeNotifier {
 
   void setAutoplay(bool on) => Settings.instance.update((s) => s.autoplay = on);
 
-  void removeAt(int i) {
-    if (i == index || i < 0 || i >= queue.length) return;
-    queue.removeAt(i);
+  Track? removeAt(int i) {
+    if (i == index || i < 0 || i >= queue.length) return null;
+    final t = queue.removeAt(i);
     if (i < index) index--;
+    notifyListeners();
+    return t;
+  }
+
+  /// Puts a removed song back where it was (Undo).
+  void insertAt(int i, Track t) {
+    final at = i.clamp(0, queue.length).toInt();
+    queue.insert(at, t);
+    if (at <= index) index++;
     notifyListeners();
   }
 
   /// What every new song starts: history, colours, lyrics, skips, its other version.
   void _began(Track t, int load) {
     Store.instance.played(t);
+    // The heart as YouTube Music has it, for songs outside Liked Songs too.
+    if (Account.instance.signedIn) {
+      likedOnYouTube(t.id).then((v) {
+        if (v != null && v != Account.instance.liked.contains(t.id)) Account.instance.markLiked(t.id, v);
+      }).catchError((_) {});
+    }
     Look.instance.coverChanged(t.art(226) ?? t.thumb);
     CoverPalette.of(t.art(226) ?? t.thumb);
     _startedAt = DateTime.now();
@@ -837,6 +889,12 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _playAt(int i, {Duration? startAt, bool autoplay = true}) async {
     if (i < 0 || i >= queue.length) return;
+    if (current != null && isPlaying) _noteLong();
+    await _loadLong();
+    if (startAt == null && i < queue.length) {
+      final saved = _longAt[queue[i].id];
+      if (saved != null) startAt = Duration(milliseconds: saved);
+    }
     _restored = false;
     final load = ++_load;
     index = i;

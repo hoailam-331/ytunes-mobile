@@ -210,6 +210,19 @@ final class YtunesAudio: NSObject, FlutterStreamHandler {
         FlutterEventChannel(name: "ytunes/audio/fft", binaryMessenger: registrar.messenger()).setStreamHandler(YtunesFft())
         shared.setUpSession()
         shared.setUpRemote()
+        // Whether a web link was copied, without reading the clipboard (no paste prompt).
+        FlutterMethodChannel(name: "ytunes/clipboard", binaryMessenger: registrar.messenger()).setMethodCallHandler { call, result in
+            guard call.method == "probe" else { result(FlutterMethodNotImplemented); return }
+            let board = UIPasteboard.general
+            if #available(iOS 14.0, *) {
+                board.detectPatterns(for: [.probableWebURL]) { r in
+                    let url = (try? r.get())?.contains(.probableWebURL) ?? false
+                    DispatchQueue.main.async { result(["count": board.changeCount, "url": url]) }
+                }
+            } else {
+                result(["count": board.changeCount, "url": board.hasURLs || board.hasStrings])
+            }
+        }
     }
 
     func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {

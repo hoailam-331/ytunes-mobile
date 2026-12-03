@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../api/account.dart';
+import '../api/extra.dart';
 import '../api/models.dart';
 import '../api/ytmusic.dart';
+import '../settings.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
+import 'list_tools.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
 
@@ -113,7 +116,8 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.paddingOf(context);
-    final shelves = _shelves.where((s) => !s.isEmpty).toList();
+    final shelves = _shelves.where((s) => !s.isEmpty && (Settings.instance.showPodcasts || !s.podcast)).toList();
+    final chips = _chips.where((m) => Settings.instance.showPodcasts || !isPodcastChip(m)).toList();
     final featureAt = shelves.indexWhere((s) => s.cards.isNotEmpty);
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -134,14 +138,14 @@ class _FeedScreenState extends State<FeedScreen> {
                 padding: EdgeInsets.only(top: pad.top + 10, bottom: pad.bottom + 28),
                 children: [
                   LargeTitle(widget.title, trailing: const AccountButton()),
-                  if (_chips.isNotEmpty)
+                  if (chips.isNotEmpty)
                     SizedBox(
                       height: 46,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
                         children: [
-                          for (final m in _chips)
+                          for (final m in chips)
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 4),
                               child: GestureDetector(
@@ -172,7 +176,7 @@ class _FeedScreenState extends State<FeedScreen> {
                     ),
                   if (_loading || _error != null) Loading(error: _error, retry: _refresh),
                   if (!_loading)
-                    for (var i = 0; i < shelves.length; i++) ShelfView(shelf: shelves[i], feature: i == featureAt),
+                    for (var i = 0; i < shelves.length; i++) Arrive(index: i, child: ShelfView(shelf: shelves[i], feature: i == featureAt)),
                   if (_next != null && !_loading) const Loading(),
                   if (!_loading) ...widget.footer,
                 ],

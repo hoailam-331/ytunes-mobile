@@ -6,6 +6,8 @@ import 'package:just_audio_background/just_audio_background.dart';
 
 import 'api/account.dart';
 import 'downloads.dart';
+import 'links.dart';
+import 'transfer_job.dart';
 import 'api/ytmusic.dart';
 import 'player.dart';
 import 'settings.dart';
@@ -39,6 +41,8 @@ Future<void> main() async {
   await Store.instance.load();
   await Account.instance.load();
   await Downloads.instance.load();
+  await TransferJob.instance.load();
+  await SpotifySync.instance.load();
   await Lang.instance.use(Lang.resolve(Settings.instance.language, locale));
   if (Settings.instance.language.isNotEmpty) YtMusic.instance.hl = Lang.instance.short;
   Look.instance.refresh();
@@ -47,7 +51,9 @@ Future<void> main() async {
   await PlayerController.instance.restore();
   if (Account.instance.signedIn) afterSignIn();
   Future.delayed(const Duration(seconds: 8), Downloads.instance.syncPlaylists);
+  Future.delayed(const Duration(seconds: 15), SpotifySync.instance.run);
   runApp(const YtunesApp());
+  Links.instance.start();
 }
 
 class YtunesApp extends StatefulWidget {
@@ -129,6 +135,8 @@ class _YtunesAppState extends State<YtunesApp> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'Ytunes',
       debugShowCheckedModeBanner: false,
+      navigatorKey: rootNavigator,
+      scaffoldMessengerKey: rootMessenger,
       theme: ytunesTheme(),
       builder: (context, child) => Directionality(
         textDirection: Lang.instance.rtl ? TextDirection.rtl : TextDirection.ltr,

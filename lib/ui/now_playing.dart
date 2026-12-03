@@ -19,6 +19,7 @@ import 'cast_sheet.dart';
 import 'video_view.dart';
 import 'visualizer.dart';
 import 'lyrics_view.dart';
+import 'np_panels.dart';
 import 'widgets.dart';
 
 void openNowPlaying(BuildContext context, {bool lyrics = false}) {
@@ -111,7 +112,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                         key: const ValueKey('queue'),
                                         children: [
                                           _CompactHeader(track: t),
-                                          const Expanded(child: QueuePanel()),
+                                          const Expanded(child: QueueTabs()),
                                         ],
                                       ),
                                   },
@@ -587,7 +588,11 @@ class QueuePanel extends StatelessWidget {
                     key: ValueKey('q${t.id}$i'),
                     direction: DismissDirection.endToStart,
                     background: Container(color: const Color(0xCCFF3B30), alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), child: const Icon(Icons.delete_rounded)),
-                    onDismissed: (_) => p.removeAt(start + i),
+                    onDismissed: (_) {
+                      final at = start + i;
+                      final removed = p.removeAt(at);
+                      if (removed != null) undoToast(context, tr('removed_queue'), undo: () => p.insertAt(at, removed));
+                    },
                     child: ListTile(
                       contentPadding: const EdgeInsets.only(left: 22, right: 8),
                       leading: Artwork(url: t.thumb, size: 44, radius: 6),

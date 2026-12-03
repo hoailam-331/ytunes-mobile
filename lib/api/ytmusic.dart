@@ -247,7 +247,7 @@ class YtMusic {
   }
 
   Future<Collection> _playlistPage(String playlistId) async {
-    final v = await call('browse', {'browseId': 'VL$playlistId'});
+    final v = await call('browse', {'browseId': playlistId.startsWith('MPSP') ? playlistId : 'VL$playlistId'});
     final two = at(v, ['contents', 'twoColumnBrowseResultsRenderer']);
     final first = at(two, ['tabs', 0, 'tabRenderer', 'content', 'sectionListRenderer', 'contents', 0]);
     final editable = at(first, ['musicEditablePlaylistDetailHeaderRenderer']) != null;
@@ -259,13 +259,14 @@ class YtMusic {
         .join(' • ');
     final description = text(at(h, ['description', 'musicDescriptionShelfRenderer', 'description'])) ?? '';
     final cover = thumb(at(h, ['thumbnail', 'musicThumbnailRenderer']), size: 544);
-    final shelf = at(two, ['secondaryContents', 'sectionListRenderer', 'contents', 0, 'musicPlaylistShelfRenderer']);
+    final sec0 = at(two, ['secondaryContents', 'sectionListRenderer', 'contents', 0]);
+    final shelf = at(sec0, ['musicPlaylistShelfRenderer']) ?? at(sec0, ['musicShelfRenderer']);
     final tracks = <Track>[];
     var items = list(shelf, ['contents']);
     for (var page = 0; page < 60; page++) {
       String? token;
       for (final i in items) {
-        final t = listItem(at(i, ['musicResponsiveListItemRenderer']));
+        final t = listItem(at(i, ['musicResponsiveListItemRenderer'])) ?? episode(at(i, ['musicMultiRowListItemRenderer']));
         if (t != null) tracks.add(t);
         token ??= str(i, ['continuationItemRenderer', 'continuationEndpoint', 'continuationCommand', 'token']);
       }
@@ -274,6 +275,7 @@ class YtMusic {
       final more = await call('browse', {'continuation': token});
       items = list(more, ['onResponseReceivedActions', 0, 'appendContinuationItemsAction', 'continuationItems']);
       if (items.isEmpty) items = list(more, ['continuationContents', 'musicPlaylistShelfContinuation', 'contents']);
+      if (items.isEmpty) items = list(more, ['continuationContents', 'musicShelfContinuation', 'contents']);
       if (items.isEmpty) break;
     }
     return Collection(
@@ -281,7 +283,7 @@ class YtMusic {
       subtitle: subtitle,
       thumb: cover ?? (tracks.isNotEmpty ? tracks.first.thumb : null),
       tracks: tracks,
-      playlistId: playlistId,
+      playlistId: playlistId.startsWith('MPSP') ? playlistId.substring(4) : playlistId,
       editable: editable,
       description: description,
     );
@@ -606,11 +608,19 @@ List<Shelf> parseShelves(List<dynamic> contents) {
     final items = list(r, ['contents']);
     final songs = <Track>[];
     final cards = <MusicCard>[];
+    var podcast = false;
     for (final i in items) {
       final row = at(i, ['musicResponsiveListItemRenderer']);
       if (row != null) {
         final t = listItem(row);
         if (t != null) songs.add(t);
+        continue;
+      }
+      final ep = at(i, ['musicMultiRowListItemRenderer']);
+      if (ep != null) {
+        final t = episode(ep);
+        if (t != null) songs.add(t);
+        podcast = true;
         continue;
       }
       final two = at(i, ['musicTwoRowItemRenderer']);
@@ -619,7 +629,8 @@ List<Shelf> parseShelves(List<dynamic> contents) {
         if (c != null) cards.add(c);
       }
     }
-    final shelf = Shelf(title: title, songs: songs, cards: cards);
+    podcast = podcast || (cards.isNotEmpty && cards.every((c) => c.id.startsWith('MPSP')));
+    final shelf = Shelf(title: title, songs: songs, cards: cards, podcast: podcast);
     if (!shelf.isEmpty) out.add(shelf);
   }
   return out;
@@ -777,9 +788,55 @@ MusicCard? twoRow(dynamic r) {
       return (CardKind.artist, id);
     case 'MUSIC_PAGE_TYPE_PLAYLIST':
       return (CardKind.playlist, id.startsWith('VL') ? id.substring(2) : id);
+    case 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE':
+      // A podcast show: its page is "MPSP" and its playlist id, kept whole.
+      return (CardKind.playlist, id);
     default:
       return null;
   }
+}
+
+/// A podcast episode (a show's page, Home's podcast shelves).
+Track? episode(dynamic r) {
+  if (r == null) return null;
+  final id = str(r, ['onTap', 'watchEndpoint', 'videoId']);
+  final title = text(at(r, ['title']));
+  if (id == null || title == null) return null;
+  final show = text(at(r, ['secondTitle'])) ?? '';
+  String? showId;
+  for (final run in runs(at(r, ['secondTitle']))) {
+    showId ??= browseId(run);
+  }
+  final dur = text(at(r, ['playbackProgress', 'musicPlaybackProgressRenderer', 'durationText']));
+  return Track(
+    id: id,
+    title: title,
+    artists: show,
+    seconds: dur == null ? null : spokenDuration(dur),
+    thumb: thumb(at(r, ['thumbnail', 'musicThumbnailRenderer']), size: 544),
+    albumId: showId,
+    album: show.isEmpty ? null : show,
+    episode: true,
+  );
+}
+
+/// "3 hr 36 min", "49 min", "45 sec" (and other languages' short units) → seconds.
+int? spokenDuration(String s) {
+  final w = s.split(RegExp(r'\s+'));
+  var total = 0;
+  var any = false;
+  for (var i = 0; i + 1 < w.length; i += 2) {
+    final n = int.tryParse(w[i]);
+    if (n == null) continue;
+    final u = w[i + 1].replaceAll('.', '');
+    final mul = const {'hr': 3600, 'hrs': 3600, 'hour': 3600, 'hours': 3600, 'h': 3600, 'Std': 3600, '時間': 3600, '시간': 3600, 'ч': 3600, 'giờ': 3600,
+      'min': 60, 'mins': 60, 'Min': 60, '分': 60, '분': 60, 'мин': 60, 'phút': 60,
+      'sec': 1, 'secs': 1, 's': 1, 'Sek': 1, '秒': 1, '초': 1, 'сек': 1, 'giây': 1}[u];
+    if (mul == null) continue;
+    total += n * mul;
+    any = true;
+  }
+  return any ? total : null;
 }
 
 /// A song in a queue or radio panel.

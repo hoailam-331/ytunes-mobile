@@ -30,6 +30,11 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) showWhatsNew(context);
+      });
+    });
     // A new version on GitHub, once a launch.
     if (Settings.instance.checkUpdates) {
       Future.delayed(const Duration(seconds: 6), () async {

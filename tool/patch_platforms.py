@@ -18,14 +18,31 @@ import android.os.Handler
 import android.os.Looper
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import android.content.Intent
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private var visualizer: Visualizer? = null
     private val main = Handler(Looper.getMainLooper())
+    private var share: MethodChannel? = null
+
+    // Text shared to Ytunes (Android's Share menu): a YouTube link to open.
+    private fun sharedText(intent: Intent?): String? =
+        if (intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        sharedText(intent)?.let { share?.invokeMethod("shared", it) }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ytunes/share")
+        share = channel
+        channel.setMethodCallHandler { call, result ->
+            if (call.method == "initial") result.success(sharedText(intent)) else result.notImplemented()
+        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "ytunes/visualizer").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
                 val session = (arguments as? Number)?.toInt() ?: 0
@@ -120,6 +137,30 @@ def android():
     for p in perms:
         if p not in t:
             t = t.replace("<application", f'<uses-permission android:name="{p}"/>\n    <application', 1)
+    if "ytunes-links" not in t:
+        # YouTube links (Open with / supported links), ytunes:// links, and Share.
+        hosts = "".join(f'<data android:host="{h}"/>' for h in ["music.youtube.com", "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"])
+        filters = f"""
+            <!-- ytunes-links -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>{hosts}
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="ytunes"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>"""
+        t = t.replace("</activity>", filters, 1)
     if "com.ryanheise.audioservice.AudioService" not in t:
         services = """
         <service android:name="com.ryanheise.audioservice.AudioService"
@@ -169,6 +210,12 @@ def ios():
         modes.append("audio")
     d["UIBackgroundModes"] = modes
     d["ITSAppUsesNonExemptEncryption"] = False
+    types = d.get("CFBundleURLTypes", [])
+    if not any("ytunes" in t.get("CFBundleURLSchemes", []) for t in types):
+        types.append({"CFBundleURLName": "io.github.hoailam331.ytunes", "CFBundleURLSchemes": ["ytunes"]})
+    d["CFBundleURLTypes"] = types
+    # app_links on iOS: don't let Flutter's own deep linking take the links.
+    d["FlutterDeepLinkingEnabled"] = False
     d["NSLocalNetworkUsageDescription"] = "Ytunes looks for TVs and speakers with Chromecast on your Wi-Fi to play music on them."
     services = d.get("NSBonjourServices", [])
     for svc in ["_googlecast._tcp"]:
@@ -179,6 +226,8 @@ def ios():
     ats = d.get("NSAppTransportSecurity", {})
     ats["NSAllowsLocalNetworking"] = True
     d["NSAppTransportSecurity"] = ats
+    d["NSPhotoLibraryUsageDescription"] = "Ytunes lets you pick a picture for your playlist's cover."
+    d["NSCameraUsageDescription"] = "Ytunes lets you take a picture for your playlist's cover."
     d["NSMicrophoneUsageDescription"] = "Ytunes listens for a few seconds to recognize the song playing around you."
     with open(plist, "wb") as f:
         plistlib.dump(d, f)
