@@ -174,6 +174,34 @@ class YtMusic {
   }
 
   /// Words to finish what's being typed in search.
+  /// What the search box suggests while typing: searches to finish the words, and the
+  /// songs, artists and albums they point to (YouTube Music's own list).
+  Future<(List<String>, List<Track>, List<MusicCard>)> suggestionsRich(String input) async {
+    final v = await call('music/get_search_suggestions', {'input': input});
+    final words = <String>[];
+    final songs = <Track>[];
+    final cards = <MusicCard>[];
+    for (final section in list(v, ['contents'])) {
+      for (final c in list(section, ['searchSuggestionsSectionRenderer', 'contents'])) {
+        final s = text(at(c, ['searchSuggestionRenderer', 'suggestion']));
+        if (s != null) {
+          words.add(s);
+          continue;
+        }
+        final r = at(c, ['musicResponsiveListItemRenderer']);
+        if (r == null) continue;
+        final t = str(r, ['navigationEndpoint', 'watchEndpoint', 'videoId']) != null || str(r, ['playlistItemData', 'videoId']) != null ? listItem(r) : null;
+        if (t != null) {
+          songs.add(t);
+        } else {
+          final card = listCard(r);
+          if (card != null) cards.add(card);
+        }
+      }
+    }
+    return (words, songs, cards);
+  }
+
   Future<List<String>> suggestions(String input) async {
     final v = await call('music/get_search_suggestions', {'input': input});
     final out = <String>[];
@@ -639,6 +667,9 @@ List<Shelf> parseShelves(List<dynamic> contents) {
 const _artistPages = {'MUSIC_PAGE_TYPE_ARTIST', 'MUSIC_PAGE_TYPE_USER_CHANNEL'};
 
 /// A song row: in search results, shelves, albums and charts.
+/// The row's kind, first in its second column ("Song", "Bài hát"…).
+const _kindLabels = {'Song', 'Video', 'Episode', 'Bài hát', 'Tập', 'Canción', 'Chanson', 'Titre', 'Lied', 'Song ', 'Música', 'Brano', 'Utwór', 'Песня', 'Пісня', 'Şarkı', 'Lagu', 'เพลง', '曲', '歌曲', '노래', 'Nummer', 'Låt', 'Sang'};
+
 Track? listItem(dynamic r) {
   if (r == null) return null;
   final cols = list(r, ['flexColumns']);
@@ -652,6 +683,7 @@ Track? listItem(dynamic r) {
       if (id != null) break;
     }
   }
+  id ??= str(r, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
   if (id == null) return null;
   final artists = <String>[];
   String? album;
@@ -683,7 +715,7 @@ Track? listItem(dynamic r) {
         continue;
       }
       // Unlinked artist names, after the row's kind ("Song", "Video").
-      final skip = name.isEmpty || name == '&' || name == ',' || (i == 0 && (name == 'Song' || name == 'Video' || name == 'Episode'));
+      final skip = name.isEmpty || artistJoiners.contains(name) || (i == 0 && _kindLabels.contains(name));
       if (inArtists && !skip && kind == null && !name.endsWith(' plays') && !name.endsWith(' views')) {
         if (!artists.contains(name)) artists.add(name);
       }

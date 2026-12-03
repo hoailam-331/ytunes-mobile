@@ -47,6 +47,8 @@ Future<void> main() async {
   if (Settings.instance.language.isNotEmpty) YtMusic.instance.hl = Lang.instance.short;
   Look.instance.refresh();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Upright, as Apple Music on iPhone; only a full-screen video turns sideways.
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   PlayerController.instance.applySettings();
   await PlayerController.instance.restore();
   if (Account.instance.signedIn) afterSignIn();

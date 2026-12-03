@@ -138,7 +138,38 @@ extension VideoStream on StreamResolver {
     if (master == null) throw Exception('no video');
     return Uri.parse(master);
   }
+
+  /// The video's picture-only playlists by height (smallest first), to pick a quality.
+  Future<List<(int, Uri)>> videoVariants(String videoId) async {
+    final hit = _variants[videoId];
+    if (hit != null) return hit;
+    final master = await videoHls(videoId);
+    final req = await _http.getUrl(master);
+    req.headers.set(HttpHeaders.userAgentHeader, safariUserAgent);
+    final r = await req.close().timeout(const Duration(seconds: 10));
+    final body = await r.transform(utf8.decoder).join();
+    final lines = body.split('\n');
+    final byHeight = <int, (int, Uri)>{};
+    for (var i = 0; i < lines.length - 1; i++) {
+      final l = lines[i];
+      if (!l.startsWith('#EXT-X-STREAM-INF')) continue;
+      final h = int.tryParse(RegExp(r'RESOLUTION=\d+x(\d+)').firstMatch(l)?.group(1) ?? '');
+      final bw = int.tryParse(RegExp(r'[^-]BANDWIDTH=(\d+)').firstMatch(l)?.group(1) ?? '') ?? 0;
+      final codecs = RegExp(r'CODECS="([^"]+)"').firstMatch(l)?.group(1) ?? '';
+      if (h == null || (codecs.isNotEmpty && !codecs.contains('avc1'))) continue;
+      final u = lines[i + 1].trim();
+      if (u.isEmpty || u.startsWith('#')) continue;
+      final prev = byHeight[h];
+      if (prev == null || bw < prev.$1) byHeight[h] = (bw, master.resolve(u));
+    }
+    final out = [for (final e in (byHeight.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))) (e.key, e.value.$2)];
+    if (out.isEmpty) out.add((0, master));
+    _variants[videoId] = out;
+    return out;
+  }
 }
+
+final Map<String, List<(int, Uri)>> _variants = {};
 
 /// Where to download a song from: a single AAC file (fetched in ranges), or an HLS
 /// playlist whose segments are joined.

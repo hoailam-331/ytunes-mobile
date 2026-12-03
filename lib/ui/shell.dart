@@ -11,6 +11,7 @@ import 'home.dart';
 import 'library.dart';
 import 'mini_player.dart';
 import 'search.dart';
+import 'settings_kit.dart';
 import 'settings_screen.dart';
 
 /// Home, New and Library in a floating glass tab bar, Search in its own circle beside it,
@@ -25,11 +26,12 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
-  final _navs = List.generate(4, (_) => GlobalKey<NavigatorState>());
+  final _navs = List.generate(5, (_) => GlobalKey<NavigatorState>());
 
   @override
   void initState() {
     super.initState();
+    shellJump.addListener(_jump);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted) showWhatsNew(context);
@@ -42,6 +44,19 @@ class _ShellState extends State<Shell> {
         if (r != null && mounted) showUpdate(context, r);
       });
     }
+  }
+
+  @override
+  void dispose() {
+    shellJump.removeListener(_jump);
+    super.dispose();
+  }
+
+  void _jump() {
+    final i = shellJump.value;
+    if (i == null) return;
+    shellJump.value = null;
+    setState(() => _tab = i);
   }
 
   void _go(int i) {
@@ -73,6 +88,9 @@ class _ShellState extends State<Shell> {
       },
       child: Scaffold(
         extendBody: true,
+        // The background stays whole behind the keyboard (its rounded corners show
+        // the same colours as above it); each page keeps its rows above the keyboard.
+        resizeToAvoidBottomInset: false,
         body: AppBackdrop(
           child: IndexedStack(
             index: _tab,
@@ -80,11 +98,14 @@ class _ShellState extends State<Shell> {
               _nav(0, const HomeScreen()),
               _nav(1, const BrowseScreen()),
               _nav(2, const LibraryScreen()),
-              _nav(3, const SearchScreen()),
+              _nav(3, const SettingsScreen()),
+              _nav(4, const SearchScreen()),
             ],
           ),
         ),
-        bottomNavigationBar: Column(
+        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 80
+            ? const SizedBox.shrink()
+            : Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const MiniPlayer(padBottom: false),
@@ -104,21 +125,22 @@ class _ShellState extends State<Shell> {
                             _TabButton(icon: Icons.home_rounded, label: tr('home'), on: _tab == 0, onTap: () => _go(0)),
                             _TabButton(icon: Icons.grid_view_rounded, label: tr('browse'), on: _tab == 1, onTap: () => _go(1)),
                             _TabButton(icon: Icons.library_music_rounded, label: tr('library'), on: _tab == 2, onTap: () => _go(2)),
+                            _TabButton(icon: Icons.settings_rounded, label: tr('settings'), on: _tab == 3, onTap: () => _go(3)),
                           ],
                         ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     GestureDetector(
-                      onTap: () => _go(3),
+                      onTap: () => _go(4),
                       child: Glass(
                         radius: BorderRadius.circular(32),
-                        opacity: _tab == 3 ? 0.30 : 0.14,
+                        opacity: _tab == 4 ? 0.30 : 0.14,
                         blur: 30,
                         child: SizedBox(
                           width: 62,
                           height: 62,
-                          child: Icon(Icons.search_rounded, size: 28, color: _tab == 3 ? Brand.accentText : Brand.text),
+                          child: Icon(Icons.search_rounded, size: 28, color: _tab == 4 ? Brand.accentText : Brand.text),
                         ),
                       ),
                     ),

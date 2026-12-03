@@ -12,6 +12,7 @@ import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
 import '../themes_data.dart';
+import 'settings_kit.dart';
 
 class _Page extends StatelessWidget {
   final String title;
@@ -21,16 +22,7 @@ class _Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Brand.groupedBackground,
-      appBar: AppBar(
-        backgroundColor: Brand.groupedBackground,
-        foregroundColor: Brand.text,
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        centerTitle: true,
-      ),
-      body: child,
-    );
+    return SettingsFrame(title: title, child: child);
   }
 }
 
@@ -45,7 +37,7 @@ class ThemePickerPage extends StatelessWidget {
       builder: (context, _) => _Page(
         title: tr('theme'),
         child: GridView.builder(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 40),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 170),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 14, crossAxisSpacing: 12, childAspectRatio: 0.98),
           itemCount: themePresets.length,
           itemBuilder: (context, i) {
@@ -164,6 +156,7 @@ class FontPickerPage extends StatelessWidget {
       builder: (context, _) => _Page(
         title: tr('font'),
         child: ListView(
+          padding: const EdgeInsets.only(bottom: 170),
           children: [
             for (final e in fontChoices.entries)
               ListTile(
@@ -191,6 +184,7 @@ class LanguagePage extends StatelessWidget {
       builder: (context, _) => _Page(
         title: tr('language'),
         child: ListView(
+          padding: const EdgeInsets.only(bottom: 170),
           children: [
             for (final code in ['', ...appLanguages])
               ListTile(
@@ -274,7 +268,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
         return _Page(
           title: tr('equalizer'),
           child: ListView(
-            padding: const EdgeInsets.only(bottom: 40),
+            padding: const EdgeInsets.only(bottom: 170),
             children: [
               SwitchListTile.adaptive(
                 title: Text(tr('eq_on'), style: TextStyle(color: Brand.text)),
@@ -384,7 +378,7 @@ class _NativeEqPage extends StatelessWidget {
         return _Page(
           title: tr('equalizer'),
           child: ListView(
-            padding: const EdgeInsets.only(bottom: 40),
+            padding: const EdgeInsets.only(bottom: 170),
             children: [
               SwitchListTile.adaptive(
                 title: Text(tr('eq_on'), style: TextStyle(color: Brand.text)),

@@ -5,48 +5,13 @@
 // text reads, and crossfading to the next song's over the theme's time. Now Playing has
 // the same, brighter. With no song, the pages are black (or light).
 
-import 'dart:math' as math;
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 import '../palette.dart';
+import 'cover_flow.dart';
 import '../player.dart';
 import '../settings.dart';
 import '../theme.dart';
-
-/// One clock for every flowing background, so the pages and Now Playing move together.
-/// It runs only while music plays.
-class BackdropClock extends ChangeNotifier {
-  BackdropClock._() {
-    _ticker = Ticker((d) {
-      _seconds = _base + (d - _since).inMicroseconds / 1e6;
-      notifyListeners();
-    });
-    final p = PlayerController.instance;
-    p.addListener(() => _follow(p.isPlaying));
-    _follow(p.isPlaying);
-  }
-  static final BackdropClock instance = BackdropClock._();
-
-  late final Ticker _ticker;
-  double _seconds = 0;
-  double _base = 0;
-  Duration _since = Duration.zero;
-
-  double get seconds => _seconds;
-
-  void _follow(bool playing) {
-    if (playing && !_ticker.isActive) {
-      _base = _seconds;
-      _since = Duration.zero;
-      _ticker.start();
-    } else if (!playing && _ticker.isActive) {
-      _ticker.stop();
-    }
-  }
-}
 
 /// The cover the backgrounds follow: the current song's, restored one included.
 String? backdropCover() {
@@ -57,122 +22,6 @@ String? backdropCover() {
 String? backdropBigCover() {
   final t = PlayerController.instance.current;
   return t == null ? null : (t.art(544) ?? t.thumb);
-}
-
-/// The cover's colours, more saturated by [saturation] (the theme's, 1 = as they are).
-List<Color> _saturate(List<Color> colors, double saturation) => [
-      for (final c in colors)
-        () {
-          final h = HSLColor.fromColor(c);
-          return h.withSaturation((h.saturation * saturation).clamp(0.0, 1.0).toDouble()).toColor();
-        }(),
-    ];
-
-/// The cover's colours drifting into each other.
-class _Flow extends StatefulWidget {
-  final String? cover;
-  final double saturation;
-  final double speed;
-  final double intensity;
-
-  const _Flow({required this.cover, required this.saturation, required this.speed, required this.intensity});
-
-  @override
-  State<_Flow> createState() => _FlowState();
-}
-
-class _FlowState extends State<_Flow> {
-  CoverPalette? _palette;
-
-  @override
-  void initState() {
-    super.initState();
-    CoverPalette.of(widget.cover).then((p) {
-      if (mounted) setState(() => _palette = p);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = _palette;
-    if (p == null) return const SizedBox.expand();
-    final colors = _saturate(p.colors, widget.saturation);
-    return ImageFiltered(
-      imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60, tileMode: TileMode.mirror),
-      child: ListenableBuilder(
-        listenable: BackdropClock.instance,
-        builder: (context, _) => CustomPaint(
-          size: Size.infinite,
-          painter: _FlowPainter(colors, BackdropClock.instance.seconds / 40 * widget.speed.clamp(0.3, 3.0), widget.intensity),
-        ),
-      ),
-    );
-  }
-}
-
-class _FlowPainter extends CustomPainter {
-  final List<Color> colors;
-  final double t;
-  final double intensity;
-
-  _FlowPainter(this.colors, this.t, this.intensity);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = colors.first);
-    final a = t * 2 * math.pi;
-    final big = math.max(size.width, size.height);
-    final k = intensity.clamp(0.2, 1.2);
-    // Each blob wanders on its own slow figure, at its own pace.
-    final blobs = <(Color, double, double, double, double, double)>[
-      (colors[1], 0.25, 0.20, 1.0, 0.0, 0.75),
-      (colors[2], 0.80, 0.30, 2.0, 1.3, 0.70),
-      (colors[3], 0.30, 0.80, 1.0, 2.6, 0.80),
-      (colors[4], 0.75, 0.75, 3.0, 4.0, 0.65),
-      (colors[2], 0.50, 0.50, 2.0, 5.1, 0.55),
-    ];
-    for (final (c, x, y, speed, phase, r) in blobs) {
-      final cx = size.width * (x + 0.18 * k * math.sin(a * speed + phase));
-      final cy = size.height * (y + 0.14 * k * math.cos(a * speed * 0.8 + phase));
-      final radius = big * r * (0.85 + 0.15 * math.sin(a * speed * 1.3 + phase));
-      final paint = Paint()..shader = ui.Gradient.radial(Offset(cx, cy), radius, [c, c.withAlpha(0)], const [0.0, 1.0]);
-      canvas.drawCircle(Offset(cx, cy), radius, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FlowPainter old) => old.t != t || old.colors != colors;
-}
-
-/// The cover itself, blurred and still, a little larger than the screen.
-class _StillCover extends StatelessWidget {
-  final String url;
-  final double saturation;
-
-  const _StillCover({required this.url, required this.saturation});
-
-  @override
-  Widget build(BuildContext context) {
-    final s = saturation.clamp(0.0, 3.0).toDouble();
-    // A saturation matrix (Rec. 709 weights).
-    const r = 0.2126, g = 0.7152, b = 0.0722;
-    final m = <double>[
-      r * (1 - s) + s, g * (1 - s), b * (1 - s), 0, 0,
-      r * (1 - s), g * (1 - s) + s, b * (1 - s), 0, 0,
-      r * (1 - s), g * (1 - s), b * (1 - s) + s, 0, 0,
-      0, 0, 0, 1, 0,
-    ];
-    return ColorFiltered(
-      colorFilter: ColorFilter.matrix(m),
-      child: ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.mirror),
-        child: Transform.scale(
-          scale: 1.2,
-          child: Image.network(url, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox()),
-        ),
-      ),
-    );
-  }
 }
 
 /// The cover's most vivid colour, for gradients and glows.
@@ -243,9 +92,15 @@ Widget _art(AppThemeData t, String mode, String? cover, String? bigCover, {requi
       ]);
     case 'cover_static':
     case 'cover_fullbleed':
-      return _StillCover(url: bigCover ?? cover, saturation: t.saturation * 0.9);
+      return CoverField(cover: cover, still: true, saturation: (t.saturation * 0.9).clamp(0.0, 3.0).toDouble(), pages: pages);
     default:
-      return _Flow(cover: cover, saturation: (t.saturation * 0.9).clamp(0.6, 2.2).toDouble(), speed: t.speed, intensity: t.intensity);
+      return CoverField(
+        cover: cover,
+        saturation: (t.saturation * 1.05).clamp(0.8, 2.4).toDouble(),
+        speed: t.speed.clamp(0.3, 3.0) * Settings.instance.bgSpeed,
+        intensity: t.intensity,
+        pages: pages,
+      );
   }
 }
 

@@ -1,5 +1,12 @@
 // What the app shows: songs, cards that open pages, and shelves of either.
 
+/// The words YouTube Music puts between artist names in each language ("&", "và"…),
+/// which aren't artists.
+const artistJoiners = {'&', ',', 'x', 'X', '×', 'and', 'và', 'y', 'e', 'et', 'und', 'en', 'i', 'и', 'și', 've', 'dan', 'a', 'og', 'och', 'ja', 'és', 'oraz', 'та', 'і', 'و', '和', 'と', '및', 'และ', 'feat.', 'ft.'};
+
+/// "Osad, và, Hà An Huy" → "Osad, Hà An Huy" (for songs saved before this was fixed).
+String cleanArtists(String s) => s.contains(', ') ? s.split(', ').where((a) => !artistJoiners.contains(a.trim())).join(', ') : s;
+
 class Track {
   final String id;
   final String title;
@@ -43,7 +50,7 @@ class Track {
     return Track(
       id: id,
       title: title,
-      artists: s('artists') ?? '',
+      artists: cleanArtists(s('artists') ?? ''),
       album: s('album'),
       seconds: j['seconds'] is int ? j['seconds'] as int : null,
       thumb: s('thumb'),

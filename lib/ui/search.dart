@@ -26,6 +26,8 @@ class _SearchScreenState extends State<SearchScreen> {
   String _query = '';
   Future<Object>? _future;
   List<String> _suggestions = const [];
+  List<Track> _suggestedSongs = const [];
+  List<MusicCard> _suggestedCards = const [];
   Timer? _debounce;
   bool _typing = false;
 
@@ -48,13 +50,29 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     final q = v.trim();
     if (q.isEmpty) {
-      setState(() => _suggestions = const []);
+      setState(() {
+        _suggestions = const [];
+        _suggestedSongs = const [];
+        _suggestedCards = const [];
+      });
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 250), () async {
+    // Words to finish the search, and the songs they point to, a moment after typing.
+    _debounce = Timer(const Duration(milliseconds: 220), () async {
       try {
-        final s = await YtMusic.instance.suggestions(q);
-        if (mounted && _input.text.trim() == q) setState(() => _suggestions = s);
+        final (words, songs, cards) = await YtMusic.instance.suggestionsRich(q);
+        if (!mounted || _input.text.trim() != q) return;
+        setState(() {
+          _suggestions = words.take(5).toList();
+          _suggestedSongs = songs;
+          _suggestedCards = cards.take(3).toList();
+        });
+        if (songs.length < 3) {
+          final more = await YtMusic.instance.searchSongs(q);
+          if (!mounted || _input.text.trim() != q) return;
+          final seen = {for (final t in songs) t.id};
+          setState(() => _suggestedSongs = [...songs, ...more.where((t) => !seen.contains(t.id))].take(6).toList());
+        }
       } catch (_) {}
     });
   }
@@ -78,6 +96,8 @@ class _SearchScreenState extends State<SearchScreen> {
       _future = null;
       _query = '';
       _suggestions = const [];
+      _suggestedSongs = const [];
+      _suggestedCards = const [];
       _typing = false;
     });
   }
@@ -94,6 +114,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final editing = _focus.hasFocus;
     return Scaffold(
       backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       body: Padding(
         padding: EdgeInsets.only(top: pad.top + 10),
         child: Column(
@@ -109,27 +130,40 @@ class _SearchScreenState extends State<SearchScreen> {
                 children: [
                   Expanded(
                     child: Container(
-                      height: 42,
-                      decoration: BoxDecoration(color: Brand.fill, borderRadius: BorderRadius.circular(12)),
-                      child: TextField(
-                        controller: _input,
-                        focusNode: _focus,
-                        textInputAction: TextInputAction.search,
-                        onChanged: _changed,
-                        onSubmitted: (_) => _run(),
-                        cursorColor: Brand.accentText,
-                        style: const TextStyle(fontSize: 17),
-                        decoration: InputDecoration(
-                          hintText: tr('search_hint'),
-                          hintStyle: TextStyle(color: Brand.textDim, fontSize: 17),
-                          border: InputBorder.none,
-                          isDense: true,
-                          prefixIcon: Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
-                          suffixIcon: _input.text.isEmpty
-                              ? IconButton(icon: Icon(Icons.mic_rounded, color: Brand.accentText, size: 22), tooltip: tr('recognize'), onPressed: () => openRecognize(context))
-                              : IconButton(icon: Icon(Icons.cancel_rounded, color: Brand.textDim, size: 18), onPressed: _clear),
-                          contentPadding: const EdgeInsets.symmetric(vertical: 11),
-                        ),
+                      height: 44,
+                      padding: const EdgeInsets.only(left: 12, right: 4),
+                      decoration: BoxDecoration(color: Brand.fill, borderRadius: BorderRadius.circular(14)),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _input,
+                              focusNode: _focus,
+                              textInputAction: TextInputAction.search,
+                              textAlignVertical: TextAlignVertical.center,
+                              onChanged: _changed,
+                              onSubmitted: (_) => _run(),
+                              cursorColor: Brand.accentText,
+                              cursorHeight: 20,
+                              style: TextStyle(fontSize: 17, height: 1.2, color: Brand.text),
+                              decoration: InputDecoration.collapsed(
+                                hintText: tr('search_hint'),
+                                hintStyle: TextStyle(color: Brand.textDim, fontSize: 17, height: 1.2),
+                              ),
+                            ),
+                          ),
+                          if (_input.text.isEmpty)
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.mic_rounded, color: Brand.accentText, size: 22),
+                              tooltip: tr('recognize'),
+                              onPressed: () => openRecognize(context),
+                            )
+                          else
+                            IconButton(visualDensity: VisualDensity.compact, icon: Icon(Icons.cancel_rounded, color: Brand.textDim, size: 19), onPressed: _clear),
+                        ],
                       ),
                     ),
                   ),
@@ -196,14 +230,21 @@ class _SearchScreenState extends State<SearchScreen> {
     if (editing && _typing && _input.text.trim().isNotEmpty) {
       return ListView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.only(bottom: bottom),
+        padding: EdgeInsets.only(bottom: bottom + MediaQuery.viewInsetsOf(context).bottom),
         children: [
-          for (final s in _suggestions)
-            ListTile(
-              leading: Icon(Icons.search_rounded, color: Brand.textDim),
-              title: Text(s, style: const TextStyle(fontSize: 17)),
-              onTap: () => _run(s),
+          for (final s in _suggestions) _Suggestion(text: s, typed: _input.text.trim(), onTap: () => _run(s)),
+          if (_suggestedSongs.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              child: Text(tr('songs'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Brand.text)),
             ),
+            for (var i = 0; i < _suggestedSongs.length; i++)
+              SizedBox(height: 64, child: TrackTile(track: _suggestedSongs[i], tracks: _suggestedSongs, index: i)),
+          ],
+          if (_suggestedCards.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            for (final c in _suggestedCards) CardRow(card: c),
+          ],
         ],
       );
     }
@@ -230,7 +271,7 @@ class _SearchScreenState extends State<SearchScreen> {
           }
           return ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.only(bottom: bottom),
+            padding: EdgeInsets.only(bottom: bottom + MediaQuery.viewInsetsOf(context).bottom),
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 8, 4),
@@ -289,6 +330,44 @@ class _SearchScreenState extends State<SearchScreen> {
           itemBuilder: (_, i) => CardRow(card: cards[i]),
         );
       },
+    );
+  }
+}
+
+/// A search to finish the words: what was typed dim, the rest bold, as iPhone shows it.
+class _Suggestion extends StatelessWidget {
+  final String text;
+  final String typed;
+  final VoidCallback onTap;
+
+  const _Suggestion({required this.text, required this.typed, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final starts = typed.isNotEmpty && text.toLowerCase().startsWith(typed.toLowerCase());
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Row(
+          children: [
+            Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  if (starts) TextSpan(text: text.substring(0, typed.length), style: TextStyle(color: Brand.textDim, fontWeight: FontWeight.w400)),
+                  TextSpan(text: starts ? text.substring(typed.length) : text, style: TextStyle(color: Brand.text, fontWeight: FontWeight.w600)),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 17),
+              ),
+            ),
+            Icon(Icons.north_west_rounded, color: Brand.textDim, size: 18),
+          ],
+        ),
+      ),
     );
   }
 }

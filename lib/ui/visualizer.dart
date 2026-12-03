@@ -7,11 +7,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../native_audio.dart';
 import '../player.dart';
+import 'cover_flow.dart';
 
 class VisualizerBars extends StatefulWidget {
   final double height;
@@ -22,19 +22,19 @@ class VisualizerBars extends StatefulWidget {
   State<VisualizerBars> createState() => _VisualizerBarsState();
 }
 
-class _VisualizerBarsState extends State<VisualizerBars> with SingleTickerProviderStateMixin {
+class _VisualizerBarsState extends State<VisualizerBars> {
   static const _channel = EventChannel('ytunes/visualizer');
   static const _bars = 32;
   final _target = List<double>.filled(_bars, 0);
   final _shown = List<double>.filled(_bars, 0);
   StreamSubscription<dynamic>? _fft;
   StreamSubscription<int?>? _session;
-  late final Ticker _ticker;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker((_) => _step())..start();
+    // Steps with the shared 30-a-second clock, only while music plays.
+    BackdropClock.instance.addListener(_step);
     if (PlayerController.instance.native != null) {
       // iPhone: the spectrum comes straight from Ytunes' own player.
       _fft = NativeAudio.fft.receiveBroadcastStream().listen((data) {
@@ -85,17 +85,17 @@ class _VisualizerBarsState extends State<VisualizerBars> with SingleTickerProvid
     for (var i = 0; i < _bars; i++) {
       final t = _target[i];
       final s = _shown[i];
-      final n = t > s ? s + (t - s) * 0.5 : s + (t - s) * 0.12;
+      final n = t > s ? s + (t - s) * 0.65 : s + (t - s) * 0.22;
       if ((n - s).abs() > 0.002) moved = true;
       _shown[i] = n;
-      _target[i] *= 0.96;
+      _target[i] *= 0.92;
     }
     if (moved && mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    BackdropClock.instance.removeListener(_step);
     _fft?.cancel();
     _session?.cancel();
     super.dispose();

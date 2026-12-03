@@ -129,6 +129,11 @@ class NativeAudio {
   Future<void> setEq({required bool enabled, required List<double> gains, required double loudness}) =>
       _m.invokeMethod('eq', {'enabled': enabled, 'gains': gains, 'loudness': loudness});
 
+  /// The lock screen's animated cover (iOS 26): a looping square video and its first
+  /// frame, for the song titled [title]; without [video], none.
+  Future<void> animatedArtwork({required String title, String? id, String? video, String? preview}) =>
+      _m.invokeMethod('animatedArtwork', {'title': title, if (id != null) 'id': id, if (video != null) 'video': video, if (preview != null) 'preview': preview}).catchError((_) {});
+
   Future<void> setCrossfade(double seconds) => _m.invokeMethod('crossfade', {'seconds': seconds});
 }
 

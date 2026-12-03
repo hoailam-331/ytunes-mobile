@@ -323,7 +323,7 @@ final class YtunesAudio: NSObject, FlutterStreamHandler {
         observers.removeAll()
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         timeObserverOwner = p
-        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] _ in self?.tick() }
+        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in self?.tick() }
         observers.append(p.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in DispatchQueue.main.async { self?.state() } })
         if let item = p.currentItem {
             observers.append(item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -363,7 +363,7 @@ final class YtunesAudio: NSObject, FlutterStreamHandler {
         let p = player
         let pos = seconds(p.currentTime())
         let dur = p.currentItem.map { seconds($0.duration) } ?? 0
-        send(["type": "position", "position": pos, "duration": dur, "playing": p.timeControlStatus != .paused])
+        send(["type": "position", "position": pos, "duration": dur, "playing": p.timeControlStatus != .paused, "buffering": p.timeControlStatus == .waitingToPlayAtSpecifiedRate])
         // Crossfade: start the next song this many seconds before the end.
         if crossfadeSecs > 0, nextReady, !fading, dur > crossfadeSecs * 2, dur - pos <= crossfadeSecs, p.timeControlStatus == .playing {
             startFade()
@@ -431,6 +431,30 @@ final class YtunesAudio: NSObject, FlutterStreamHandler {
                 self.nowPlaying()
             }
         }
+    }
+
+    /// The lock screen's animated cover (iOS 26): Apple Music's square motion video of
+    /// the album, saved on the phone, with the still cover as its first frame.
+    private func setAnimatedArtwork(_ args: [String: Any]) {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let key = MPNowPlayingInfoProperty1x1AnimatedArtwork
+            guard (info[MPMediaItemPropertyTitle] as? String) == (args["title"] as? String ?? "") else { return }
+            guard let id = args["id"] as? String, let video = args["video"] as? String, let preview = args["preview"] as? String,
+                  let image = UIImage(contentsOfFile: preview) else {
+                if info.removeValue(forKey: key) != nil { nowPlaying() }
+                return
+            }
+            guard MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(key) else { return }
+            let url = URL(fileURLWithPath: video)
+            info[key] = MPMediaItemAnimatedArtwork(
+                artworkID: id,
+                previewImageRequestHandler: { _ in image },
+                videoAssetFileURLRequestHandler: { _ in url }
+            )
+            nowPlaying()
+        }
+#endif
     }
 
     private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -504,6 +528,9 @@ final class YtunesAudio: NSObject, FlutterStreamHandler {
             result(nil)
         case "info":
             setInfo(args)
+            result(nil)
+        case "animatedArtwork":
+            setAnimatedArtwork(args)
             result(nil)
         default:
             result(FlutterMethodNotImplemented)

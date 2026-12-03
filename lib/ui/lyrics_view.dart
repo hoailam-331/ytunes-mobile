@@ -7,7 +7,9 @@
 // translation, romanization and timing.
 
 import 'dart:async';
-import 'dart:ui' as ui;
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +19,7 @@ import '../player.dart';
 import '../theme.dart';
 import '../settings.dart';
 import '../strings.dart';
+import 'cover_flow.dart';
 
 class LyricsView extends StatefulWidget {
   final Lyrics lyrics;
@@ -33,7 +36,50 @@ class _LyricsViewState extends State<LyricsView> {
   final _keys = <int, GlobalKey>{};
   int _active = -2;
   DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
-  late final Stream<Duration> _position = PlayerController.instance.positions(const Duration(milliseconds: 33));
+  /// The sung moment (ms), on the shared 30-a-second clock: only the lines being sung
+  /// rebuild with it; the list rebuilds when the lines being sung change.
+  final ValueNotifier<int> _pos = ValueNotifier(0);
+  String _activeKey = '';
+  int _current = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    BackdropClock.instance.addListener(_tick);
+    PlayerController.instance.addListener(_tick);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tick());
+  }
+
+  void _tick() {
+    final l = widget.lyrics;
+    if (!l.synced || l.lines.isEmpty || !mounted) return;
+    final p = PlayerController.instance;
+    final pos = p.lyricMs() + p.lyricsOffset;
+    _pos.value = pos;
+    final current = _lineAt(l, pos);
+    final active = StringBuffer('$current');
+    for (var i = 0; i < l.lines.length; i++) {
+      final line = l.lines[i];
+      if (i != current && line.parts.isNotEmpty && pos >= line.start && pos < line.end) active.write(',$i');
+    }
+    final key = active.toString();
+    if (key != _activeKey) {
+      _activeKey = key;
+      _current = current;
+      setState(() {});
+    }
+    // Scroll a moment ahead of the voice, as Apple Music does, so the next line is
+    // already in place when it starts.
+    _follow(_lineAt(l, pos + 260), l.lines.length);
+  }
+
+  static int _lineAt(Lyrics l, int pos) {
+    var current = -1;
+    for (var i = 0; i < l.lines.length; i++) {
+      if (l.lines[i].start <= pos) current = i;
+    }
+    return current;
+  }
 
   @override
   void didUpdateWidget(LyricsView old) {
@@ -41,13 +87,18 @@ class _LyricsViewState extends State<LyricsView> {
     if (!identical(old.lyrics, widget.lyrics)) {
       _active = -2;
       _first = true;
+      _activeKey = '';
       _keys.clear();
       if (_scroll.hasClients) _scroll.jumpTo(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _tick());
     }
   }
 
   @override
   void dispose() {
+    BackdropClock.instance.removeListener(_tick);
+    PlayerController.instance.removeListener(_tick);
+    _pos.dispose();
     _resume?.cancel();
     _scroll.dispose();
     super.dispose();
@@ -96,7 +147,7 @@ class _LyricsViewState extends State<LyricsView> {
     _resume = Timer(const Duration(milliseconds: 3100), () {
       if (!mounted) return;
       _active = -3;
-      setState(() {});
+      _tick();
     });
   }
 
@@ -138,17 +189,10 @@ class _LyricsViewState extends State<LyricsView> {
         if (n is ScrollUpdateNotification && n.dragDetails != null) _userScroll();
         return false;
       },
-      child: StreamBuilder<Duration>(
-        stream: _position,
-        builder: (context, snap) {
-          final pos = (snap.data ?? player.position).inMilliseconds + p.lyricsOffset;
-          var current = -1;
-          for (var i = 0; i < l.lines.length; i++) {
-            if (l.lines[i].start <= pos) current = i;
-          }
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _follow(current, l.lines.length);
-          });
+      child: Builder(
+        builder: (context) {
+          final current = _current;
+          final activeSet = {for (final x in _activeKey.split(',')) int.tryParse(x) ?? -9};
           return ShaderMask(
             shaderCallback: (r) => const LinearGradient(
               begin: Alignment.topCenter,
@@ -165,33 +209,32 @@ class _LyricsViewState extends State<LyricsView> {
                 if (i == l.lines.length) return _Credits(lyrics: l);
                 final line = l.lines[i];
                 final key = _keys.putIfAbsent(i, () => GlobalKey());
-                final active = i == current || (line.parts.isNotEmpty && pos >= line.start && pos < line.end);
-                final distance = (i - current).abs();
-                final blur = active ? 0.0 : (distance * Look.instance.theme.blurStep * 0.45).clamp(0.0, 4.0).toDouble();
+                final active = activeSet.contains(i);
                 Widget child;
                 if (line.instrumental) {
-                  final f = active && line.dur > 0 ? ((pos - line.start) / line.dur).clamp(0.0, 1.0).toDouble() : (i < current ? 1.0 : 0.0);
                   child = AnimatedSize(
                     duration: const Duration(milliseconds: 300),
                     alignment: Alignment.topLeft,
-                    child: active ? _Dots(progress: f) : const SizedBox(width: double.infinity, height: 0),
+                    child: active
+                        ? ValueListenableBuilder<int>(
+                            valueListenable: _pos,
+                            builder: (context, pos, _) => _Dots(progress: line.dur > 0 ? ((pos - line.start) / line.dur).clamp(0.0, 1.0).toDouble() : 0),
+                          )
+                        : const SizedBox(width: double.infinity, height: 0),
                   );
                 } else {
                   final tr = i < p.lyricTranslations.length ? p.lyricTranslations[i] : null;
                   final ro = i < p.lyricRomanizations.length ? p.lyricRomanizations[i] : null;
-                  child = _Line(
-                    line: line,
-                    active: active,
-                    past: i < current,
-                    pos: pos,
-                    nextStart: i + 1 < l.lines.length ? l.lines[i + 1].start : line.start + 5000,
-                    translation: Settings.instance.translateLyrics ? (tr ?? line.translation) : null,
-                    romanization: Settings.instance.romanizeLyrics ? (line.romanization ?? ro) : null,
-                  );
-                  child = ImageFiltered(
-                    enabled: blur > 0.05,
-                    imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                    child: child,
+                  child = RepaintBoundary(
+                    child: _Line(
+                      line: line,
+                      active: active,
+                      past: i < current && !active,
+                      clock: _pos,
+                      nextStart: i + 1 < l.lines.length ? l.lines[i + 1].start : line.start + 5000,
+                      translation: Settings.instance.translateLyrics ? (tr ?? line.translation) : null,
+                      romanization: Settings.instance.romanizeLyrics ? (line.romanization ?? ro) : null,
+                    ),
                   );
                 }
                 return GestureDetector(
@@ -258,12 +301,18 @@ class _Line extends StatelessWidget {
   final LyricLine line;
   final bool active;
   final bool past;
-  final int pos;
+  final ValueListenable<int> clock;
   final int nextStart;
   final String? translation;
   final String? romanization;
 
-  const _Line({required this.line, required this.active, required this.past, required this.pos, required this.nextStart, this.translation, this.romanization});
+  const _Line({required this.line, required this.active, required this.past, required this.clock, required this.nextStart, this.translation, this.romanization});
+
+  /// Words lit at the clock's moment while sung; fully lit once sung, unlit before.
+  Widget _lit(List<LyricPart> parts, TextStyle style, bool right) {
+    if (!active) return _Words(parts: parts, pos: past ? 1 << 40 : -1, style: style, right: right);
+    return ValueListenableBuilder<int>(valueListenable: clock, builder: (context, pos, _) => _Words(parts: parts, pos: pos, style: style, right: right));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +323,7 @@ class _Line extends StatelessWidget {
     // Only the line is timed: spread its time over its words by their length, so it
     // still lights word by word, row after row.
     final timed = main.isNotEmpty ? main : _spread(line, nextStart);
-    final Widget words = _Words(parts: timed, pos: active ? pos : (past ? 1 << 40 : -1), style: _lineStyle, right: right);
+    final Widget words = _lit(timed, _lineStyle, right);
     // The theme's dimming of lines not being sung (Apple Music's is deep).
     final d = Look.instance.theme.dimAlpha;
     final rest = (d >= 1 ? 0.55 : (0.18 + d * 0.65)).clamp(0.2, 0.6).toDouble();
@@ -298,7 +347,7 @@ class _Line extends StatelessWidget {
                 if (back.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Opacity(opacity: 0.8, child: _Words(parts: back, pos: active ? pos : (past ? 1 << 40 : -1), style: _bgStyle, right: right)),
+                    child: Opacity(opacity: 0.8, child: _lit(back, _bgStyle, right)),
                   ),
                 if (romanization != null)
                   Padding(
@@ -323,9 +372,13 @@ class _Line extends StatelessWidget {
 List<LyricPart> _spread(LyricLine line, int nextStart) {
   final words = RegExp(r'\S+\s*').allMatches(line.text).map((m) => m.group(0)!).toList();
   if (words.isEmpty) return const [];
-  final end = line.dur > 0 ? line.end : nextStart;
-  // Sung a little faster than the gap to the next line, which often holds a breath.
-  final span = ((end - line.start) * 0.85).round();
+  // A timed line is sung over its whole time; otherwise over the gap to the next line,
+  // less the breath before it, and no slower than about 0.6 s a syllable (so a long
+  // break after the line doesn't stretch it out).
+  final syllables = words.length;
+  final span = line.dur > 0
+      ? line.dur
+      : math.min(((nextStart - line.start) * 0.9).round(), syllables * 600 + 400);
   final total = words.fold<int>(0, (s, w) => s + w.trim().length + 1);
   final out = <LyricPart>[];
   var at = line.start;

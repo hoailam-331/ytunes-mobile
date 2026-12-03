@@ -81,6 +81,18 @@ class Settings extends ChangeNotifier {
   /// brightness): 1 is the theme's own.
   double bgBrightness = 1.0;
 
+  /// How fast the song's colours move behind the pages and Now Playing: 1 is the
+  /// theme's own pace, 0 holds them still.
+  double bgSpeed = 1.0;
+
+  /// Now Playing shows the song (its cover, animated where Apple Music has one) or the
+  /// music video; and the video's quality ('auto', '360', '480', '720', '1080').
+  bool videoMode = false;
+  String videoQuality = 'auto';
+
+  /// Apple Music's animated album covers, where an album has one.
+  bool animatedCovers = true;
+
   /// Podcasts on Home, in search and in the library.
   bool showPodcasts = true;
 
@@ -148,6 +160,10 @@ class Settings extends ChangeNotifier {
       loudness = (j['loudness'] is num ? (j['loudness'] as num).toDouble() : 0.0).clamp(0.0, 12.0).toDouble();
       crossfade = (j['crossfade'] is int ? j['crossfade'] as int : 0).clamp(0, 12).toInt();
       bgBrightness = (j['bgBrightness'] is num ? (j['bgBrightness'] as num).toDouble() : 1.0).clamp(0.4, 1.8).toDouble();
+      bgSpeed = (j['bgSpeed'] is num ? (j['bgSpeed'] as num).toDouble() : 1.0).clamp(0.0, 3.0).toDouble();
+      videoMode = j['videoMode'] == true;
+      if (j['videoQuality'] is String) videoQuality = j['videoQuality'] as String;
+      animatedCovers = j['animatedCovers'] != false;
       transparency = (j['transparency'] is num ? (j['transparency'] as num).toDouble() : 0.5).clamp(0.0, 1.0).toDouble();
       translateLyrics = j['translateLyrics'] == true;
       if (j['translateTo'] is String) translateTo = j['translateTo'] as String;
@@ -175,6 +191,10 @@ class Settings extends ChangeNotifier {
         'contentLanguage': contentLanguage,
         'transparency': transparency,
         'bgBrightness': bgBrightness,
+        'bgSpeed': bgSpeed,
+        'videoMode': videoMode,
+        'videoQuality': videoQuality,
+        'animatedCovers': animatedCovers,
         'sponsorBlock': sponsorBlock,
         'showPodcasts': showPodcasts,
         'showComments': showComments,

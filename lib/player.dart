@@ -22,6 +22,7 @@ import 'downloads.dart';
 import 'native_audio.dart';
 import 'palette.dart';
 import 'services.dart';
+import 'api/apple_motion.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -165,6 +166,36 @@ class PlayerController extends ChangeNotifier {
 
   /// The position, [period] apart, wherever it plays.
   Stream<Duration> positions(Duration period) => Stream.periodic(period, (_) => position);
+
+  /// The position for the lyrics, in ms: the player's reported time runs in small
+  /// steps that can jitter back and forth by tens of ms (and a few hundred while it
+  /// buffers), so this runs on its own steady clock, never stepping back, and eases
+  /// toward the player's time; a real jump (a seek, a stall) snaps to it.
+  int lyricMs() {
+    final raw = position.inMilliseconds;
+    final now = DateTime.now();
+    if (!isPlaying) {
+      _smooth = raw;
+      _smoothAt = now;
+      return raw;
+    }
+    final rate = native?.rate ?? player.speed;
+    final predicted = _smooth + (now.difference(_smoothAt).inMicroseconds / 1000 * rate).round();
+    final err = raw - predicted;
+    int v;
+    if (err.abs() > 350) {
+      v = raw;
+    } else {
+      v = predicted + (err * 0.12).round();
+      if (v < _smooth) v = _smooth;
+    }
+    _smooth = v;
+    _smoothAt = now;
+    return v;
+  }
+
+  int _smooth = 0;
+  DateTime _smoothAt = DateTime.now();
 
   /// Plays on [d] from where the phone was.
   Future<void> startCast(CastDevice d) async {
@@ -338,7 +369,35 @@ class PlayerController extends ChangeNotifier {
       currentIsVideo = r.isVideo;
       counterpart = r.other;
       notifyListeners();
+      // Video mode: a song with a music video plays the video.
+      if (Settings.instance.videoMode && !currentIsVideo && counterpart != null && !t.episode) {
+        await switchVersion();
+        return;
+      }
     } catch (_) {}
+    if (load == _load) _findMotion(t, load);
+  }
+
+  /// Apple Music's animated cover of the song playing, once found (and on the lock
+  /// screen, with Ytunes' own iPhone player).
+  MotionCover? motion;
+
+  Future<void> _findMotion(Track t, int load) async {
+    motion = null;
+    native?.animatedArtwork(title: t.title);
+    if (!Settings.instance.animatedCovers || t.episode) return;
+    final song = currentIsVideo ? (counterpart ?? t) : t;
+    final m = await AppleMotion.instance.forTrack(song);
+    if (load != _load || m == null) return;
+    motion = m;
+    notifyListeners();
+    final n = native;
+    final art = song.art(544) ?? t.art(544);
+    if (n != null && m.file != null && art != null) {
+      final preview = await AppleMotion.instance.preview(m.id, art);
+      if (load != _load || preview == null) return;
+      n.animatedArtwork(title: t.title, id: m.id, video: m.file, preview: preview);
+    }
   }
 
   /// Switches between the song and its music video, at the same point.

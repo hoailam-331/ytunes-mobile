@@ -16,9 +16,11 @@ import '../strings.dart';
 import '../theme.dart';
 import 'backdrop.dart';
 import 'cast_sheet.dart';
+import 'cover_flow.dart';
 import 'video_view.dart';
 import 'visualizer.dart';
 import 'lyrics_view.dart';
+import 'motion_artwork.dart';
 import 'np_panels.dart';
 import 'widgets.dart';
 
@@ -53,6 +55,21 @@ class _NowPlayingState extends State<NowPlaying> {
   late _Panel _panel = widget.startWithLyrics ? _Panel.lyrics : _Panel.cover;
   double _drag = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    // Once it covers the pages, their background holds still (nobody sees it).
+    Future.delayed(const Duration(milliseconds: 450), () {
+      if (mounted) BackdropClock.instance.pagesCovered.value = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    BackdropClock.instance.pagesCovered.value = false;
+    super.dispose();
+  }
+
   void _toggle(_Panel p) {
     HapticFeedback.selectionClick();
     setState(() => _panel = _panel == p ? _Panel.cover : p);
@@ -67,12 +84,14 @@ class _NowPlayingState extends State<NowPlaying> {
         final t = p.current;
         if (t == null) return const SizedBox.shrink();
         return GestureDetector(
+          onVerticalDragStart: (_) => BackdropClock.instance.pagesCovered.value = false,
           onVerticalDragUpdate: (d) => setState(() => _drag = (_drag + d.delta.dy).clamp(0.0, 600.0).toDouble()),
           onVerticalDragEnd: (d) {
             if (_drag > 140 || (d.primaryVelocity ?? 0) > 900) {
               Navigator.of(context).pop();
             } else {
               setState(() => _drag = 0);
+              BackdropClock.instance.pagesCovered.value = true;
             }
           },
           child: AnimatedContainer(
@@ -145,56 +164,132 @@ class _NowPlayingState extends State<NowPlaying> {
   }
 }
 
-/// The cover: full size while playing, settling smaller when paused.
+/// The cover (Apple Music's animated one where the album has it), full size while
+/// playing and settling smaller when paused; or, in Video mode, the music video with
+/// full screen and quality buttons. Song | Video sits on top.
 class _CoverPanel extends StatelessWidget {
   final Track track;
   final bool playing;
 
   const _CoverPanel({super.key, required this.track, required this.playing});
 
+  void _pick(BuildContext context, bool video) {
+    HapticFeedback.selectionClick();
+    final p = PlayerController.instance;
+    Settings.instance.update((s) => s.videoMode = video);
+    // The other version plays where there is one, as YouTube Music switches.
+    if (p.counterpart != null && p.currentIsVideo != video) p.switchVersion();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        final p = PlayerController.instance;
-        final hasToggle = p.counterpart != null;
-        final room = c.maxWidth - 56 < c.maxHeight - (hasToggle ? 90 : 40) ? c.maxWidth - 56 : c.maxHeight - (hasToggle ? 90 : 40);
-        final size = room < 120 ? 120.0 : room;
-        final radius = Look.instance.theme.coverRadius;
-        final picture = p.currentIsVideo
-            ? SizedBox(width: c.maxWidth - 32, child: VideoView(videoId: track.id, radius: radius))
-            : AnimatedScale(
-            scale: playing ? 1.0 : 0.80,
-            duration: const Duration(milliseconds: 600),
-            curve: Curves.elasticOut,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 400),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(Look.instance.theme.coverRadius),
-                boxShadow: [BoxShadow(color: Colors.black.withAlpha(playing ? 110 : 60), blurRadius: playing ? 44 : 20, offset: Offset(0, playing ? 22 : 10))],
-              ),
-              child: Artwork(url: track.art(720), size: size, radius: Look.instance.theme.coverRadius),
-            ),
-          );
-        return Stack(
-          children: [
-            if (Settings.instance.visualizer && (Platform.isAndroid || PlayerController.instance.native != null)) const Positioned(left: 0, right: 0, bottom: 0, child: VisualizerBars()),
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+    return ListenableBuilder(
+      listenable: Settings.instance,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, c) {
+          final p = PlayerController.instance;
+          final showToggle = !track.episode;
+          final videoMode = showToggle && Settings.instance.videoMode;
+          final hasVideo = p.currentIsVideo || p.counterpart != null;
+          final room = c.maxWidth - 56 < c.maxHeight - (showToggle ? 90 : 40) ? c.maxWidth - 56 : c.maxHeight - (showToggle ? 90 : 40);
+          final size = room < 120 ? 120.0 : room;
+          final radius = Look.instance.theme.coverRadius;
+          Widget picture;
+          if (videoMode && p.currentIsVideo) {
+            picture = SizedBox(
+              width: c.maxWidth - 32,
+              child: Stack(
                 children: [
-                  if (hasToggle)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: _VersionSwitch(video: p.currentIsVideo, onChanged: (_) => p.switchVersion()),
+                  VideoView(videoId: track.id, radius: radius),
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Row(
+                      children: [
+                        _VideoChip(
+                          label: qualityLabel(Settings.instance.videoQuality),
+                          icon: Icons.hd_rounded,
+                          onTap: () => showQualityPicker(context),
+                        ),
+                        const SizedBox(width: 8),
+                        _VideoChip(icon: Icons.fullscreen_rounded, onTap: () => openFullscreenVideo(context, track.id)),
+                      ],
                     ),
-                  picture,
+                  ),
                 ],
               ),
-            ),
+            );
+          } else {
+            // A video's cover is its song's when known (square, as Apple Music shows it).
+            final still = p.currentIsVideo ? (p.counterpart?.art(720) ?? track.art(720)) : track.art(720);
+            picture = AnimatedScale(
+              scale: playing ? 1.0 : 0.80,
+              duration: const Duration(milliseconds: 600),
+              curve: Curves.easeOutBack,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 400),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  boxShadow: [BoxShadow(color: Colors.black.withAlpha(playing ? 110 : 60), blurRadius: playing ? 44 : 20, offset: Offset(0, playing ? 22 : 10))],
+                ),
+                child: MotionArtwork(still: still, motion: Settings.instance.animatedCovers ? p.motion : null, size: size, radius: radius, playing: playing),
+              ),
+            );
+          }
+          return Stack(
+            children: [
+              if (Settings.instance.visualizer && (Platform.isAndroid || p.native != null)) const Positioned(left: 0, right: 0, bottom: 0, child: VisualizerBars()),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showToggle)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: _VersionSwitch(video: videoMode, onChanged: (v) => _pick(context, v)),
+                      ),
+                    picture,
+                    if (videoMode && !hasVideo)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Text(tr('no_video'), style: TextStyle(color: Colors.white.withAlpha(170), fontSize: 13.5, fontWeight: FontWeight.w600)),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _VideoChip extends StatelessWidget {
+  final String? label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _VideoChip({this.label, required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: label == null ? 7 : 10, vertical: 6),
+        decoration: BoxDecoration(color: Colors.black.withAlpha(140), borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 20),
+            if (label != null) ...[
+              const SizedBox(width: 4),
+              Text(label!, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ],
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }
