@@ -191,9 +191,13 @@ def ios():
             m = re.search(r"GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\)", src)
             if m:
                 reg = m.group(1).strip()
-                src = src.replace(m.group(0), m.group(0) + f"\n    YtunesAirPlayFactory.register({reg})", 1)
-                src = src.replace("import UIKit", "import UIKit\nimport AVKit", 1)
-                src += AIRPLAY_SWIFT
+                src = src.replace(m.group(0), m.group(0) + f"\n    YtunesAirPlayFactory.register({reg})\n    YtunesAudio.register({reg})", 1)
+                # Ytunes' own iPhone player (tool/ios_audio.swift): its imports at the top.
+                audio = open(os.path.join(ROOT, "tool/ios_audio.swift"), encoding="utf-8").read()
+                imports = [l for l in audio.splitlines() if l.startswith("import ")]
+                body = "\n".join(l for l in audio.splitlines() if not l.startswith("import "))
+                src = src.replace("import UIKit", "import UIKit\nimport AVKit\n" + "\n".join(imports), 1)
+                src += AIRPLAY_SWIFT + body
                 open(delegate, "w", encoding="utf-8").write(src)
             else:
                 print("AppDelegate: no plugin registration found; AirPlay button left out")

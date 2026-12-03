@@ -58,6 +58,12 @@ class Settings extends ChangeNotifier {
   /// Equalizer (Android): on, the gain of each band in dB, and loudness boost in dB.
   bool eqOn = false;
   List<double> eqGains = const [];
+
+  /// The iPhone player's ten bands (dB).
+  List<double> iosEqGains = const [];
+
+  /// iPhone: Ytunes' own player (EQ, visualizer, crossfade) or the classic one.
+  bool iosNativePlayer = true;
   double loudness = 0;
 
   /// ListenBrainz: send what's played, with this user token.
@@ -123,6 +129,8 @@ class Settings extends ChangeNotifier {
       if (j['language'] is String) language = j['language'] as String;
       eqOn = j['eqOn'] == true;
       eqGains = [for (final g in (j['eqGains'] as List? ?? const [])) (g as num).toDouble()];
+      iosEqGains = [for (final g in (j['iosEqGains'] as List? ?? const [])) (g as num).toDouble()];
+      iosNativePlayer = j['iosNativePlayer'] != false;
       loudness = (j['loudness'] is num ? (j['loudness'] as num).toDouble() : 0.0).clamp(0.0, 12.0).toDouble();
       crossfade = (j['crossfade'] is int ? j['crossfade'] as int : 0).clamp(0, 12).toInt();
       bgBrightness = (j['bgBrightness'] is num ? (j['bgBrightness'] as num).toDouble() : 1.0).clamp(0.4, 1.8).toDouble();
@@ -167,6 +175,8 @@ class Settings extends ChangeNotifier {
         'language': language,
         'eqOn': eqOn,
         'eqGains': eqGains,
+        'iosEqGains': iosEqGains,
+        'iosNativePlayer': iosNativePlayer,
         'loudness': loudness,
         'crossfade': crossfade,
         'translateLyrics': translateLyrics,

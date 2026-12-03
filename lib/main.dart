@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -21,14 +23,20 @@ Future<void> main() async {
   setLanguage(locale);
   YtMusic.instance.hl = locale.languageCode;
   if ((locale.countryCode ?? '').length == 2) YtMusic.instance.gl = locale.countryCode!;
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'io.github.hoailam331.ytunes.playback',
-    androidNotificationChannelName: 'Playback',
-    androidNotificationOngoing: true,
-  );
-  await Store.instance.load();
   Settings.instance.translateTo = locale.languageCode;
   await Settings.instance.load();
+  // On iPhone, Ytunes' own player runs the lock screen; elsewhere, just_audio_background.
+  final nativeIos = Platform.isIOS && Settings.instance.iosNativePlayer;
+  if (nativeIos) {
+    PlayerController.instance.useNative();
+  } else {
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'io.github.hoailam331.ytunes.playback',
+      androidNotificationChannelName: 'Playback',
+      androidNotificationOngoing: true,
+    );
+  }
+  await Store.instance.load();
   await Account.instance.load();
   await Downloads.instance.load();
   await Lang.instance.use(Lang.resolve(Settings.instance.language, locale));

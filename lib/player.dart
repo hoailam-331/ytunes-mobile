@@ -17,6 +17,7 @@ import 'api/stream.dart';
 import 'api/ytmusic.dart';
 import 'cast.dart';
 import 'downloads.dart';
+import 'native_audio.dart';
 import 'palette.dart';
 import 'services.dart';
 import 'settings.dart';
@@ -67,20 +68,67 @@ class PlayerController extends ChangeNotifier {
   /// The Cast device it plays on, if any; otherwise this phone.
   CastSession? cast;
 
-  Duration get position => cast?.position ?? player.position;
+  /// Ytunes' own iPhone player (EQ, visualizer, crossfade), unless Settings asks for
+  /// the classic one. Null elsewhere.
+  NativeAudio? native;
+
+  void useNative() {
+    final n = NativeAudio();
+    native = n;
+    n.onChanged = () {
+      if (cast != null) return;
+      _wake(n.playing);
+      if (!n.playing) _saveResume();
+      notifyListeners();
+    };
+    n.onCompleted = () {
+      if (cast == null) _completed();
+    };
+    n.onAdvanced = _advanced;
+    n.onError = (e) {
+      error = e;
+      loading = false;
+      notifyListeners();
+    };
+    n.onCommand = (name, v) {
+      switch (name) {
+        case 'play':
+          if (_restored) {
+            toggle();
+          } else {
+            play();
+          }
+        case 'pause':
+          pause();
+        case 'toggle':
+          toggle();
+        case 'next':
+          next();
+        case 'previous':
+          previous();
+        case 'seek':
+          if (v != null) seek(Duration(milliseconds: (v * 1000).round()));
+      }
+    };
+  }
+
+  Duration get position => cast?.position ?? native?.position ?? player.position;
   Duration? get duration {
     final c = cast;
-    if (c == null) return player.duration;
+    if (c == null) return native != null ? (native!.duration ?? (current?.seconds == null ? null : Duration(seconds: current!.seconds!))) : player.duration;
     final d = c.duration;
     return d == null ? (current?.seconds == null ? null : Duration(seconds: current!.seconds!)) : Duration(milliseconds: (d * 1000).round());
   }
 
-  bool get isPlaying => cast?.playing ?? player.playing;
+  bool get isPlaying => cast?.playing ?? native?.playing ?? player.playing;
 
   Future<void> seek(Duration d) async {
     final c = cast;
     if (c != null) {
       c.seek(d);
+      notifyListeners();
+    } else if (native != null) {
+      await native!.seek(d);
       notifyListeners();
     } else {
       await player.seek(d);
@@ -92,6 +140,9 @@ class PlayerController extends ChangeNotifier {
     if (c != null) {
       c.pause();
       notifyListeners();
+    } else if (native != null) {
+      await native!.pause();
+      notifyListeners();
     } else {
       await player.pause();
     }
@@ -101,6 +152,9 @@ class PlayerController extends ChangeNotifier {
     final c = cast;
     if (c != null) {
       c.play();
+      notifyListeners();
+    } else if (native != null) {
+      await native!.play();
       notifyListeners();
     } else {
       await player.play();
@@ -125,6 +179,7 @@ class PlayerController extends ChangeNotifier {
     };
     final at = _restored ? _resumeAt : position;
     if (player.playing) await player.pause();
+    if (native?.playing ?? false) await native!.pause();
     cast = s;
     notifyListeners();
     if (current != null) await _playAt(index, startAt: at);
@@ -158,7 +213,11 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    player.setVolume(userVolume * _fade);
+    if (native != null) {
+      native!.setVolume(userVolume);
+    } else {
+      player.setVolume(userVolume * _fade);
+    }
     notifyListeners();
   }
 
@@ -194,6 +253,12 @@ class PlayerController extends ChangeNotifier {
 
   void _onPosition(Duration pos) {
     final ms = pos.inMilliseconds;
+    // iPhone crossfade: ready the next song a little before it's needed.
+    final fadeSecs = Settings.instance.crossfade;
+    if (native != null && fadeSecs > 0 && cast == null) {
+      final total = duration?.inMilliseconds ?? 0;
+      if (total > 0 && total - ms < (fadeSecs + 15) * 1000) _prepareNext();
+    }
     if (isPlaying && DateTime.now().difference(_savedAt) > const Duration(seconds: 10)) _saveResume();
     // ListenBrainz: a listen once half the song, or four minutes, has played.
     final t = current;
@@ -229,7 +294,7 @@ class PlayerController extends ChangeNotifier {
       if (total > fadeMs * 2 && total - ms < fadeMs) f = (total - ms) / fadeMs;
       f = f.clamp(0.0, 1.0).toDouble();
     }
-    if (cast == null && ((f - _fade).abs() > 0.01 || (f == 1.0 && _fade != 1.0))) {
+    if (cast == null && native == null && ((f - _fade).abs() > 0.01 || (f == 1.0 && _fade != 1.0))) {
       _fade = f;
       player.setVolume(userVolume * _fade);
     }
@@ -342,6 +407,18 @@ class PlayerController extends ChangeNotifier {
     autoplay = s.autoplay;
     final semis = s.semitones / 12.0;
     final shift = semis == 0 ? 1.0 : _pow2(semis);
+    final n = native;
+    if (n != null) {
+      // AVPlayer changes speed with or without the pitch; transposing alone needs the record mode.
+      try {
+        await n.setRate(s.vinyl ? s.speed * shift : s.speed, varispeed: s.vinyl);
+        await n.setCrossfade(s.crossfade.toDouble());
+      } catch (_) {}
+      await applyEq();
+      _wake(isPlaying);
+      notifyListeners();
+      return;
+    }
     try {
       await player.setSpeed(s.speed);
     } catch (_) {}
@@ -412,6 +489,14 @@ class PlayerController extends ChangeNotifier {
   AndroidEqualizerParameters? eqParams;
 
   Future<void> applyEq() async {
+    final n = native;
+    if (n != null) {
+      final s = Settings.instance;
+      try {
+        await n.setEq(enabled: s.eqOn, gains: [for (var i = 0; i < 10; i++) i < s.iosEqGains.length ? s.iosEqGains[i] : 0.0], loudness: s.loudness);
+      } catch (_) {}
+      return;
+    }
     if (!Platform.isAndroid) return;
     final s = Settings.instance;
     try {
@@ -682,6 +767,74 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// What every new song starts: history, colours, lyrics, skips, its other version.
+  void _began(Track t, int load) {
+    Store.instance.played(t);
+    Look.instance.coverChanged(t.art(226) ?? t.thumb);
+    CoverPalette.of(t.art(226) ?? t.thumb);
+    _startedAt = DateTime.now();
+    _scrobbled = false;
+    ListenBrainz.playingNow(t);
+    if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
+    _fetchLyrics(t, load);
+    _fetchSkips(t.id, load);
+    _findCounterpart(t, load);
+    loopA = null;
+    loopB = null;
+  }
+
+  /// The song readied in the iPhone player's other half, for the crossfade.
+  String? _preparedId;
+  bool _preparing = false;
+
+  /// Readies the next song in the iPhone player so it can fade in over this one's end.
+  Future<void> _prepareNext() async {
+    final n = native;
+    if (n == null || _preparing || index + 1 >= queue.length || cast != null) return;
+    final t = queue[index + 1];
+    if (_preparedId == t.id) return;
+    _preparing = true;
+    try {
+      final (url, headers) = await _nativeSource(t);
+      await n.prepareNext(url, headers, title: t.title, artist: t.artists, album: t.album, art: Downloads.instance.of(t.id)?.cover ?? t.art(544));
+      _preparedId = t.id;
+    } catch (_) {
+    } finally {
+      _preparing = false;
+    }
+  }
+
+  /// The iPhone player faded into the readied song.
+  void _advanced() {
+    final id = _preparedId;
+    _preparedId = null;
+    var i = index + 1;
+    if (id != null && (i >= queue.length || queue[i].id != id)) {
+      final found = queue.indexWhere((t) => t.id == id, index + 1);
+      if (found >= 0) i = found;
+    }
+    if (i >= queue.length) return;
+    index = i;
+    final load = ++_load;
+    lyrics = const Lyrics();
+    lyricSources = const [];
+    lyricTranslations = const [];
+    lyricRomanizations = const [];
+    error = null;
+    _began(queue[i], load);
+    _saveResume();
+    notifyListeners();
+  }
+
+  /// Where the iPhone player gets [t]: the downloaded file, else YouTube's AAC file (the
+  /// equalizer can reach it), else the HLS playlist.
+  Future<(String, Map<String, String>)> _nativeSource(Track t) async {
+    final local = Downloads.instance.fileFor(t.id);
+    if (local != null) return (local, const <String, String>{});
+    final src = await StreamResolver.instance.downloadSource(t.id);
+    return (src.uri.toString(), src.headers);
+  }
+
   Future<void> _playAt(int i, {Duration? startAt, bool autoplay = true}) async {
     if (i < 0 || i >= queue.length) return;
     _restored = false;
@@ -695,24 +848,31 @@ class PlayerController extends ChangeNotifier {
     lyricRomanizations = const [];
     notifyListeners();
     final t = queue[i];
-    Store.instance.played(t);
-    Look.instance.coverChanged(t.art(226) ?? t.thumb);
-    CoverPalette.of(t.art(226) ?? t.thumb);
-    _startedAt = DateTime.now();
-    _scrobbled = false;
-    ListenBrainz.playingNow(t);
-    if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
-    _fetchLyrics(t, load);
-    _fetchSkips(t.id, load);
-    _findCounterpart(t, load);
-    loopA = null;
-    loopB = null;
+    _began(t, load);
+    _preparedId = null;
     try {
       final c = cast;
       if (c != null) {
         final (url, type) = await castSource(t);
         if (load != _load) return;
         await c.load(url, type, t, start: startAt ?? Duration.zero);
+        if (load != _load) return;
+        loading = false;
+        _saveResume();
+        notifyListeners();
+        return;
+      }
+      final n = native;
+      if (n != null) {
+        final (url, headers) = await _nativeSource(t);
+        if (load != _load) return;
+        await n.load(url, headers,
+            start: startAt != null && startAt > const Duration(seconds: 2) ? startAt : Duration.zero,
+            autoplay: autoplay,
+            title: t.title,
+            artist: t.artists,
+            album: t.album,
+            art: Downloads.instance.of(t.id)?.cover ?? t.art(544));
         if (load != _load) return;
         loading = false;
         _saveResume();

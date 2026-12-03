@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../native_audio.dart';
 import '../player.dart';
 import '../settings.dart';
 import '../strings.dart';
@@ -258,6 +259,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (PlayerController.instance.native != null) return const _NativeEqPage();
     if (!Platform.isAndroid) {
       return _Page(
         title: tr('equalizer'),
@@ -359,4 +361,112 @@ class _EqualizerPageState extends State<EqualizerPage> {
   }
 
   static String _hz(double f) => f >= 1000 ? '${(f / 1000).toStringAsFixed(f >= 10000 ? 0 : 1)}k' : f.round().toString();
+}
+
+
+/// The iPhone player's equalizer: ten bands, ±12 dB.
+class _NativeEqPage extends StatelessWidget {
+  const _NativeEqPage();
+
+  void _set(List<double> g) {
+    Settings.instance.update((s) => s.iosEqGains = g);
+    PlayerController.instance.applyEq();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([Settings.instance, PlayerController.instance]),
+      builder: (context, _) {
+        final s = Settings.instance;
+        final gains = [for (var i = 0; i < 10; i++) i < s.iosEqGains.length ? s.iosEqGains[i] : 0.0];
+        final n = PlayerController.instance.native!;
+        return _Page(
+          title: tr('equalizer'),
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 40),
+            children: [
+              SwitchListTile.adaptive(
+                title: Text(tr('eq_on'), style: TextStyle(color: Brand.text)),
+                value: s.eqOn,
+                activeTrackColor: Brand.violet,
+                onChanged: (v) {
+                  s.update((s) => s.eqOn = v);
+                  PlayerController.instance.applyEq();
+                },
+              ),
+              if (s.eqOn && PlayerController.instance.current != null && !n.tapped)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(tr('eq_hls'), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
+                ),
+              SizedBox(
+                height: 240,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (var i = 0; i < 10; i++)
+                      Expanded(
+                        child: Column(children: [
+                          Expanded(
+                            child: RotatedBox(
+                              quarterTurns: 3,
+                              child: Slider(
+                                value: gains[i].clamp(-12.0, 12.0).toDouble(),
+                                min: -12,
+                                max: 12,
+                                activeColor: Brand.violet,
+                                onChanged: s.eqOn
+                                    ? (v) {
+                                        final g = List<double>.of(gains);
+                                        g[i] = v;
+                                        _set(g);
+                                      }
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          Text(nativeEqBands[i] >= 1000 ? '${nativeEqBands[i] ~/ 1000}k' : '${nativeEqBands[i]}', style: TextStyle(fontSize: 10.5, color: Brand.textDim)),
+                        ]),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
+                child: Text(tr('presets').toUpperCase(), style: TextStyle(color: Brand.textDim, fontSize: 12.5)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final pr in eqPresets)
+                    ActionChip(label: Text(tr(pr)), onPressed: s.eqOn ? () => _set([for (final b in nativeEqBands) _preset(pr, b)]) : null),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+                child: Row(children: [
+                  Expanded(child: Text(tr('loudness'), style: TextStyle(fontSize: 16, color: Brand.text))),
+                  Text('+${s.loudness.toStringAsFixed(0)} dB', style: TextStyle(color: Brand.textDim)),
+                ]),
+              ),
+              Slider(
+                value: s.loudness,
+                min: 0,
+                max: 12,
+                divisions: 12,
+                activeColor: Brand.violet,
+                onChanged: s.eqOn
+                    ? (v) {
+                        s.update((s) => s.loudness = v);
+                        PlayerController.instance.applyEq();
+                      }
+                    : null,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

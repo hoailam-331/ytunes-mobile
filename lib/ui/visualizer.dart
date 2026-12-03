@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../native_audio.dart';
 import '../player.dart';
 
 class VisualizerBars extends StatefulWidget {
@@ -34,7 +35,17 @@ class _VisualizerBarsState extends State<VisualizerBars> with SingleTickerProvid
   void initState() {
     super.initState();
     _ticker = createTicker((_) => _step())..start();
-    if (Platform.isAndroid) {
+    if (PlayerController.instance.native != null) {
+      // iPhone: the spectrum comes straight from Ytunes' own player.
+      _fft = NativeAudio.fft.receiveBroadcastStream().listen((data) {
+        if (data is List) {
+          for (var i = 0; i < _bars && i < data.length; i++) {
+            final v = (data[i] as num).toDouble();
+            if (v > _target[i]) _target[i] = v;
+          }
+        }
+      }, onError: (_) {});
+    } else if (Platform.isAndroid) {
       _session = PlayerController.instance.player.androidAudioSessionIdStream.listen(_listen);
       _listen(PlayerController.instance.player.androidAudioSessionId);
     }

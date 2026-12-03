@@ -44,6 +44,9 @@ jobs:
           # current Android Gradle refuses.
           find "$HOME/.pub-cache/hosted" -path '*flutter_inappwebview_android*/android/build.gradle' \
             -exec sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" {} +
+          # bonsoir_android 5 still compiles against Android 33; its AndroidX needs 34+.
+          find "$HOME/.pub-cache/hosted" -path '*bonsoir_android*/android/build.gradle*' \
+            -exec sed -i -E "s/compileSdk(Version)?( *=)? *3[0-3]\b/compileSdk\1\2 35/" {} +
           flutter build apk --release
 
       - name: Name it

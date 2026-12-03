@@ -16,7 +16,7 @@ import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.8.0';
+const appVersion = '0.9.0';
 
 /// A new version is out: what's new, and where to get it.
 void showUpdate(BuildContext context, Release r) {
@@ -236,6 +236,16 @@ class SettingsScreen extends StatelessWidget {
                   ]),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EqualizerPage())),
                 ),
+                if (Platform.isIOS)
+                  _Switch(
+                    label: tr('ios_player'),
+                    detail: tr('ios_player_desc'),
+                    value: s.iosNativePlayer,
+                    onChanged: (v) {
+                      s.update((s) => s.iosNativePlayer = v);
+                      toast(context, tr('restart_needed'), icon: Icons.restart_alt_rounded);
+                    },
+                  ),
                 _Switch(label: tr('sponsorblock'), detail: tr('sponsorblock_desc'), value: s.sponsorBlock, onChanged: (v) => s.update((s) => s.sponsorBlock = v)),
                 _Switch(label: tr('keep_screen_on'), value: s.keepScreenOn, onChanged: (v) => s.update((s) => s.keepScreenOn = v)),
               ]),
@@ -342,13 +352,13 @@ class SettingsScreen extends StatelessWidget {
                       s.listenBrainzUser = '';
                     }),
                   ),
-                if (Platform.isAndroid)
+                if (Platform.isAndroid || PlayerController.instance.native != null)
                   _Switch(
                     label: tr('visualizer'),
-                    detail: tr('visualizer_desc'),
+                    detail: Platform.isIOS ? tr('visualizer_desc_ios') : tr('visualizer_desc'),
                     value: s.visualizer,
                     onChanged: (v) async {
-                      if (v) {
+                      if (v && Platform.isAndroid) {
                         final r = AudioRecorder();
                         final ok = await r.hasPermission();
                         r.dispose();
