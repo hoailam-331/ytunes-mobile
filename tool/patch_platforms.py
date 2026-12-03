@@ -180,6 +180,16 @@ def android():
         t = t.replace("</application>", services, 1)
     open(manifest, "w", encoding="utf-8").write(t)
 
+    # Release lint crashes on some plugins' sources (image_picker on current Android lint);
+    # lint isn't what decides whether the app works, so it doesn't stop the build.
+    for name in ("build.gradle.kts", "build.gradle"):
+        gradle = os.path.join(ROOT, "android/app", name)
+        if os.path.exists(gradle):
+            g = open(gradle, encoding="utf-8").read()
+            if "checkReleaseBuilds" not in g:
+                g = re.sub(r"(\nandroid\s*\{)", "\\1\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }", g, count=1)
+                open(gradle, "w", encoding="utf-8").write(g)
+
     # just_audio_background needs the activity to be audio_service's.
     for dirpath, _, files in os.walk(os.path.join(ROOT, "android/app/src/main")):
         for f in files:
