@@ -60,6 +60,17 @@ class Settings extends ChangeNotifier {
   List<double> eqGains = const [];
   double loudness = 0;
 
+  /// ListenBrainz: send what's played, with this user token.
+  bool listenBrainz = false;
+  String listenBrainzToken = '';
+  String listenBrainzUser = '';
+
+  /// Check GitHub for a new version when the app opens.
+  bool checkUpdates = true;
+
+  /// Android: bars moving with the music under Now Playing's cover.
+  bool visualizer = false;
+
   /// How see-through the glass is (tab bar, mini player, buttons): 0 frosted, 1 clear.
   double transparency = 0.5;
 
@@ -95,6 +106,11 @@ class Settings extends ChangeNotifier {
       history = j['history'] != false;
       contentLanguage = j['contentLanguage'] is String ? j['contentLanguage'] as String : '';
       sponsorBlock = j['sponsorBlock'] != false;
+      listenBrainz = j['listenBrainz'] == true;
+      listenBrainzToken = j['listenBrainzToken'] is String ? j['listenBrainzToken'] as String : '';
+      listenBrainzUser = j['listenBrainzUser'] is String ? j['listenBrainzUser'] as String : '';
+      checkUpdates = j['checkUpdates'] != false;
+      visualizer = j['visualizer'] == true;
       if (j['themeId'] is String) themeId = j['themeId'] as String;
       if (j['appearance'] is String) appearance = j['appearance'] as String;
       accentOverride = j['accentOverride'] is int ? j['accentOverride'] as int : null;
@@ -132,6 +148,11 @@ class Settings extends ChangeNotifier {
         'contentLanguage': contentLanguage,
         'transparency': transparency,
         'sponsorBlock': sponsorBlock,
+        'listenBrainz': listenBrainz,
+        'listenBrainzToken': listenBrainzToken,
+        'listenBrainzUser': listenBrainzUser,
+        'checkUpdates': checkUpdates,
+        'visualizer': visualizer,
         'themeId': themeId,
         'appearance': appearance,
         'accentOverride': accentOverride,

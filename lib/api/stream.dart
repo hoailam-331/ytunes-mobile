@@ -130,6 +130,16 @@ class StreamResolver {
   }
 }
 
+extension VideoStream on StreamResolver {
+  /// The HLS playlist of a music video, picture and sound, for the video view.
+  Future<Uri> videoHls(String videoId) async {
+    final resp = await _player(videoId, _visionOs);
+    final master = str(resp, ['streamingData', 'hlsManifestUrl']);
+    if (master == null) throw Exception('no video');
+    return Uri.parse(master);
+  }
+}
+
 /// Where to download a song from: a single AAC file (fetched in ranges), or an HLS
 /// playlist whose segments are joined.
 class DownloadSource {

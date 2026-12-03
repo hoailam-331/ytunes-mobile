@@ -9,6 +9,94 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+# audio_service's activity, plus the visualizer: Android's Visualizer on the player's
+# audio session, its FFT sent to Dart on "ytunes/visualizer".
+MAIN_ACTIVITY = """package PKG
+
+import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.Looper
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+
+class MainActivity : AudioServiceActivity() {
+    private var visualizer: Visualizer? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "ytunes/visualizer").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                val session = (arguments as? Number)?.toInt() ?: 0
+                try {
+                    visualizer?.release()
+                    val v = Visualizer(session)
+                    val range = Visualizer.getCaptureSizeRange()
+                    v.captureSize = 256.coerceIn(range[0], range[1])
+                    v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, rate: Int) {}
+                        override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {
+                            if (fft != null) {
+                                val copy = fft.copyOf()
+                                main.post { events.success(copy) }
+                            }
+                        }
+                    }, (Visualizer.getMaxCaptureRate() * 2 / 3), false, true)
+                    v.enabled = true
+                    visualizer = v
+                } catch (e: Exception) {
+                    events.error("visualizer", e.message, null)
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                visualizer?.release()
+                visualizer = null
+            }
+        })
+    }
+
+    override fun onDestroy() {
+        visualizer?.release()
+        visualizer = null
+        super.onDestroy()
+    }
+}
+"""
+
+AIRPLAY_SWIFT = """
+
+/// The AirPlay button: the system's route picker, shown in Flutter as "ytunes/airplay".
+class YtunesAirPlayFactory: NSObject, FlutterPlatformViewFactory {
+    func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+        return YtunesAirPlayView(frame: frame)
+    }
+
+    static func register(_ registry: FlutterPluginRegistry) {
+        let r: FlutterPluginRegistrar? = registry.registrar(forPlugin: "YtunesAirPlay")
+        r?.register(YtunesAirPlayFactory(), withId: "ytunes/airplay")
+    }
+}
+
+class YtunesAirPlayView: NSObject, FlutterPlatformView {
+    private let picker: AVRoutePickerView
+
+    init(frame: CGRect) {
+        picker = AVRoutePickerView(frame: frame)
+        picker.tintColor = UIColor(white: 1, alpha: 0.75)
+        picker.activeTintColor = UIColor.white
+        picker.backgroundColor = .clear
+        super.init()
+    }
+
+    func view() -> UIView {
+        return picker
+    }
+}
+"""
+
+
 def android():
     manifest = os.path.join(ROOT, "android/app/src/main/AndroidManifest.xml")
     if not os.path.exists(manifest):
@@ -21,6 +109,9 @@ def android():
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.POST_NOTIFICATIONS",
+        # Recognize song, and the visualizer (Android's Visualizer needs it).
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
     ]
     for p in perms:
         if p not in t:
@@ -51,9 +142,7 @@ def android():
                 path = os.path.join(dirpath, f)
                 src = open(path, encoding="utf-8").read()
                 pkg = re.search(r"^package\s+(\S+)", src, re.M).group(1)
-                open(path, "w", encoding="utf-8").write(
-                    f"package {pkg}\n\nimport com.ryanheise.audioservice.AudioServiceActivity\n\nclass MainActivity : AudioServiceActivity()\n"
-                )
+                open(path, "w", encoding="utf-8").write(MAIN_ACTIVITY.replace("PKG", pkg))
             elif f == "MainActivity.java":
                 path = os.path.join(dirpath, f)
                 src = open(path, encoding="utf-8").read()
@@ -76,8 +165,24 @@ def ios():
         modes.append("audio")
     d["UIBackgroundModes"] = modes
     d["ITSAppUsesNonExemptEncryption"] = False
+    d["NSMicrophoneUsageDescription"] = "Ytunes listens for a few seconds to recognize the song playing around you."
     with open(plist, "wb") as f:
         plistlib.dump(d, f)
+
+    # The AirPlay button's native view, registered next to the plugins.
+    delegate = os.path.join(ROOT, "ios/Runner/AppDelegate.swift")
+    if os.path.exists(delegate):
+        src = open(delegate, encoding="utf-8").read()
+        if "YtunesAirPlayFactory" not in src:
+            m = re.search(r"GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\)", src)
+            if m:
+                reg = m.group(1).strip()
+                src = src.replace(m.group(0), m.group(0) + f"\n    YtunesAirPlayFactory.register({reg})", 1)
+                src = src.replace("import UIKit", "import UIKit\nimport AVKit", 1)
+                src += AIRPLAY_SWIFT
+                open(delegate, "w", encoding="utf-8").write(src)
+            else:
+                print("AppDelegate: no plugin registration found; AirPlay button left out")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import 'api/models.dart';
 import 'api/stream.dart';
 import 'api/ytmusic.dart';
 import 'downloads.dart';
+import 'services.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -79,8 +80,20 @@ class PlayerController extends ChangeNotifier {
   List<(int, int)> _skips = const [];
   int skipped = 0;
 
+  DateTime _startedAt = DateTime.now();
+  bool _scrobbled = false;
+
   void _onPosition(Duration pos) {
     final ms = pos.inMilliseconds;
+    // ListenBrainz: a listen once half the song, or four minutes, has played.
+    final t = current;
+    if (!_scrobbled && t != null && player.playing) {
+      final total = player.duration?.inMilliseconds ?? (t.seconds ?? 0) * 1000;
+      if (total > 30000 && (ms >= total ~/ 2 || ms >= 240000)) {
+        _scrobbled = true;
+        ListenBrainz.listened(t, _startedAt);
+      }
+    }
     // A-B repeat.
     if (loopA != null && loopB != null && pos >= loopB!) {
       player.seek(loopA);
@@ -129,6 +142,53 @@ class PlayerController extends ChangeNotifier {
       }
       _skips = out;
     } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- song / video
+
+  /// Whether the song playing is a music video, and its other version, once known.
+  bool currentIsVideo = false;
+  Track? counterpart;
+  String? _counterpartFor;
+
+  Future<void> _findCounterpart(Track t, int load) async {
+    counterpart = null;
+    currentIsVideo = false;
+    _counterpartFor = t.id;
+    try {
+      final r = await YtMusic.instance.counterpart(t.id);
+      if (load != _load) return;
+      currentIsVideo = r.isVideo;
+      counterpart = r.other;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Switches between the song and its music video, at the same point.
+  Future<void> switchVersion() async {
+    final other = counterpart;
+    final t = current;
+    if (other == null || t == null || _counterpartFor != t.id) return;
+    final at = player.position;
+    final total = player.duration ?? Duration(seconds: t.seconds ?? 0);
+    final swapped = Track(
+      id: other.id,
+      title: other.title.isEmpty ? t.title : other.title,
+      artists: other.artists.isEmpty ? t.artists : other.artists,
+      album: t.album,
+      seconds: other.seconds ?? t.seconds,
+      thumb: currentIsVideo ? (t.thumb ?? other.thumb) : (other.thumb ?? t.thumb),
+      artistId: t.artistId ?? other.artistId,
+      albumId: t.albumId,
+      explicit: t.explicit,
+    );
+    queue[index] = swapped;
+    await _playAt(index);
+    // Same point in the other version, by proportion (videos often have an intro).
+    final newTotal = player.duration;
+    if (newTotal != null && total.inMilliseconds > 0) {
+      await player.seek(Duration(milliseconds: (at.inMilliseconds / total.inMilliseconds * newTotal.inMilliseconds).round()));
+    }
   }
 
   // ---------------------------------------------------------------- smart shuffle
@@ -473,9 +533,13 @@ class PlayerController extends ChangeNotifier {
     final t = queue[i];
     Store.instance.played(t);
     Look.instance.coverChanged(t.art(226) ?? t.thumb);
+    _startedAt = DateTime.now();
+    _scrobbled = false;
+    ListenBrainz.playingNow(t);
     if (Settings.instance.history) YtMusic.instance.reportPlay(t.id);
     _fetchLyrics(t, load);
     _fetchSkips(t.id, load);
+    _findCounterpart(t, load);
     loopA = null;
     loopB = null;
     try {

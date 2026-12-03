@@ -311,6 +311,19 @@ class YtMusic {
     return _panelTracks(_panel(v));
   }
 
+  /// A song's other version: its music video for a song, the song for a video. Null when
+  /// it has none; `isVideo` says what [videoId] itself is.
+  Future<({Track? other, bool isVideo})> counterpart(String videoId) async {
+    final v = await call('next', {'videoId': videoId, 'isAudioOnly': false}, auth: false);
+    final first = list(_panel(v), ['contents']).firstOrNull;
+    final wrap = at(first, ['playlistPanelVideoWrapperRenderer']);
+    final primary = wrap != null ? at(wrap, ['primaryRenderer', 'playlistPanelVideoRenderer']) : at(first, ['playlistPanelVideoRenderer']);
+    final type = str(primary, ['navigationEndpoint', 'watchEndpoint', 'watchEndpointMusicSupportedConfigs', 'watchEndpointMusicConfig', 'musicVideoType']) ?? '';
+    final isVideo = type.isNotEmpty && type != 'MUSIC_VIDEO_TYPE_ATV';
+    final other = wrap == null ? null : panelItem(at(wrap, ['counterpart', 0, 'counterpartRenderer', 'playlistPanelVideoRenderer']));
+    return (other: other, isVideo: isVideo);
+  }
+
   Future<ArtistPage> artist(String artistBrowseId) async {
     final v = await call('browse', {'browseId': artistBrowseId});
     dynamic h;

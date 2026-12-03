@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services.dart';
+import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'browse.dart';
@@ -8,6 +10,7 @@ import 'home.dart';
 import 'library.dart';
 import 'mini_player.dart';
 import 'search.dart';
+import 'settings_screen.dart';
 
 /// Home, New and Library in a floating glass tab bar, Search in its own circle beside it,
 /// and the mini player floating above, as in Apple Music on iOS 26. Each tab keeps its
@@ -22,6 +25,18 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   int _tab = 0;
   final _navs = List.generate(4, (_) => GlobalKey<NavigatorState>());
+
+  @override
+  void initState() {
+    super.initState();
+    // A new version on GitHub, once a launch.
+    if (Settings.instance.checkUpdates) {
+      Future.delayed(const Duration(seconds: 6), () async {
+        final r = await newerRelease(appVersion);
+        if (r != null && mounted) showUpdate(context, r);
+      });
+    }
+  }
 
   void _go(int i) {
     HapticFeedback.selectionClick();

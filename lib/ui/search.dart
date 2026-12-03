@@ -7,6 +7,7 @@ import '../api/ytmusic.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
+import 'recognize.dart';
 import 'widgets.dart';
 
 /// Search: a large title and a rounded field; recent searches while it is empty,
@@ -125,7 +126,7 @@ class _SearchScreenState extends State<SearchScreen> {
                           isDense: true,
                           prefixIcon: Icon(Icons.search_rounded, color: Brand.textDim, size: 22),
                           suffixIcon: _input.text.isEmpty
-                              ? null
+                              ? IconButton(icon: Icon(Icons.mic_rounded, color: Brand.accentText, size: 22), tooltip: tr('recognize'), onPressed: () => openRecognize(context))
                               : IconButton(icon: Icon(Icons.cancel_rounded, color: Brand.textDim, size: 18), onPressed: _clear),
                           contentPadding: const EdgeInsets.symmetric(vertical: 11),
                         ),

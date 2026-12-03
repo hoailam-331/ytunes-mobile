@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../api/account.dart';
@@ -5,13 +7,38 @@ import '../settings.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'appearance.dart';
+import 'package:record/record.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../services.dart';
 import 'login.dart';
 import '../downloads.dart';
 import 'lyrics_view.dart';
 import '../player.dart';
 import 'widgets.dart';
 
-const appVersion = '0.6.0';
+const appVersion = '0.7.0';
+
+/// A new version is out: what's new, and where to get it.
+void showUpdate(BuildContext context, Release r) {
+  showDialog(
+    context: context,
+    builder: (d) => AlertDialog(
+      backgroundColor: Brand.sheet,
+      title: Text('${tr('update_available')} ${r.version}'),
+      content: SingleChildScrollView(child: Text(r.notes.isEmpty ? tr('update_desc') : r.notes, style: TextStyle(color: Brand.textDim))),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(d).pop(), child: Text(tr('later'))),
+        FilledButton(
+          onPressed: () {
+            Navigator.of(d).pop();
+            launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication);
+          },
+          child: Text(tr('get_update')),
+        ),
+      ],
+    ),
+  );
+}
 
 /// The round account picture at the top right of Home, New and Library; opens Settings.
 class AccountButton extends StatelessWidget {
@@ -274,7 +301,68 @@ class SettingsScreen extends StatelessWidget {
                   ]);
                 },
               ),
+              _Group(title: tr('connections'), children: [
+                _Switch(
+                  label: 'ListenBrainz',
+                  detail: s.listenBrainzUser.isNotEmpty ? '${tr('signed_in')}: ${s.listenBrainzUser}' : tr('listenbrainz_desc'),
+                  value: s.listenBrainz,
+                  onChanged: (v) async {
+                    if (v && s.listenBrainzToken.isEmpty) {
+                      final token = await askToken(context);
+                      if (token == null) return;
+                      final user = await ListenBrainz.check(token);
+                      if (user == null) {
+                        if (context.mounted) toast(context, tr('token_invalid'), icon: Icons.error_outline_rounded);
+                        return;
+                      }
+                      s.update((s) {
+                        s.listenBrainzToken = token;
+                        s.listenBrainzUser = user;
+                      });
+                    }
+                    s.update((s) => s.listenBrainz = v);
+                  },
+                ),
+                if (s.listenBrainzToken.isNotEmpty)
+                  _Action(
+                    label: tr('forget_token'),
+                    color: const Color(0xFFFF6B6B),
+                    onTap: () => s.update((s) {
+                      s.listenBrainz = false;
+                      s.listenBrainzToken = '';
+                      s.listenBrainzUser = '';
+                    }),
+                  ),
+                if (Platform.isAndroid)
+                  _Switch(
+                    label: tr('visualizer'),
+                    detail: tr('visualizer_desc'),
+                    value: s.visualizer,
+                    onChanged: (v) async {
+                      if (v) {
+                        final r = AudioRecorder();
+                        final ok = await r.hasPermission();
+                        r.dispose();
+                        if (!ok) return;
+                      }
+                      s.update((s) => s.visualizer = v);
+                    },
+                  ),
+              ]),
               _Group(title: tr('about'), children: [
+                _Switch(label: tr('check_updates'), value: s.checkUpdates, onChanged: (v) => s.update((s) => s.checkUpdates = v)),
+                _Action(
+                  label: tr('check_now'),
+                  onTap: () async {
+                    final r = await newerRelease(appVersion);
+                    if (!context.mounted) return;
+                    if (r == null) {
+                      toast(context, tr('up_to_date'));
+                    } else {
+                      showUpdate(context, r);
+                    }
+                  },
+                ),
                 ListTile(title: Text(tr('version')), trailing: Text(appVersion, style: TextStyle(color: Brand.textDim))),
                 ListTile(title: Text(tr('source_code')), subtitle: Text('github.com/hoailam-331/ytunes-mobile', style: TextStyle(color: Brand.textDim))),
                 Padding(
@@ -372,4 +460,25 @@ class _Slider extends StatelessWidget {
       ),
     );
   }
+}
+
+
+Future<String?> askToken(BuildContext context) {
+  final input = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      backgroundColor: Brand.sheet,
+      title: const Text('ListenBrainz'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(tr('listenbrainz_token_desc'), style: TextStyle(color: Brand.textDim, fontSize: 13)),
+        const SizedBox(height: 10),
+        TextField(controller: input, decoration: const InputDecoration(hintText: 'User token')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(d).pop(), child: Text(tr('cancel'))),
+        FilledButton(onPressed: () => Navigator.of(d).pop(input.text.trim().isEmpty ? null : input.text.trim()), child: Text(tr('save'))),
+      ],
+    ),
+  );
 }

@@ -2,6 +2,8 @@
 // (smaller while paused), title and artist with Favorite and More, a thin seek bar,
 // the transport, volume, and Lyrics and Playing Next at the bottom.
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
@@ -9,10 +11,13 @@ import 'package:just_audio/just_audio.dart';
 import '../api/account.dart';
 import '../api/models.dart';
 import '../player.dart';
+import '../settings.dart';
 import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'backdrop.dart';
+import 'video_view.dart';
+import 'visualizer.dart';
 import 'lyrics_view.dart';
 import 'widgets.dart';
 
@@ -151,10 +156,14 @@ class _CoverPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final room = c.maxWidth - 56 < c.maxHeight - 40 ? c.maxWidth - 56 : c.maxHeight - 40;
+        final p = PlayerController.instance;
+        final hasToggle = p.counterpart != null;
+        final room = c.maxWidth - 56 < c.maxHeight - (hasToggle ? 90 : 40) ? c.maxWidth - 56 : c.maxHeight - (hasToggle ? 90 : 40);
         final size = room < 120 ? 120.0 : room;
-        return Center(
-          child: AnimatedScale(
+        final radius = Look.instance.theme.coverRadius;
+        final picture = p.currentIsVideo
+            ? SizedBox(width: c.maxWidth - 32, child: VideoView(videoId: track.id, radius: radius))
+            : AnimatedScale(
             scale: playing ? 1.0 : 0.80,
             duration: const Duration(milliseconds: 600),
             curve: Curves.elasticOut,
@@ -166,9 +175,52 @@ class _CoverPanel extends StatelessWidget {
               ),
               child: Artwork(url: track.art(720), size: size, radius: Look.instance.theme.coverRadius),
             ),
-          ),
+          );
+        return Stack(
+          children: [
+            if (Settings.instance.visualizer && Platform.isAndroid) const Positioned(left: 0, right: 0, bottom: 0, child: VisualizerBars()),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasToggle)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: _VersionSwitch(video: p.currentIsVideo, onChanged: (_) => p.switchVersion()),
+                    ),
+                  picture,
+                ],
+              ),
+            ),
+          ],
         );
       },
+    );
+  }
+}
+
+/// Song | Video, as YouTube Music switches between a song and its music video.
+class _VersionSwitch extends StatelessWidget {
+  final bool video;
+  final ValueChanged<bool> onChanged;
+
+  const _VersionSwitch({required this.video, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(String label, bool on, bool value) => GestureDetector(
+          onTap: on ? null : () => onChanged(value),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 7),
+            decoration: BoxDecoration(color: on ? Colors.white.withAlpha(235) : Colors.transparent, borderRadius: BorderRadius.circular(18)),
+            child: Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: on ? Colors.black : Colors.white)),
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: Colors.white.withAlpha(36), borderRadius: BorderRadius.circular(21)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [seg(tr('song'), !video, false), seg(tr('video'), video, true)]),
     );
   }
 }
@@ -475,6 +527,7 @@ class _BottomBar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           button(Icons.format_quote_rounded, panel == _Panel.lyrics, onLyrics),
+          if (Platform.isIOS) const SizedBox(width: 42, height: 42, child: UiKitView(viewType: 'ytunes/airplay')),
           button(Icons.bedtime_rounded, PlayerController.instance.sleepAt != null || PlayerController.instance.sleepAfterSong, () => showSleepTimer(context)),
           button(Icons.list_rounded, panel == _Panel.queue, onQueue),
         ],

@@ -8,6 +8,7 @@ import '../store.dart';
 import '../strings.dart';
 import '../theme.dart';
 import 'pages.dart';
+import 'transfer.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
 
@@ -80,6 +81,7 @@ class LibraryScreen extends StatelessWidget {
                         onTap: () => go(const DownloadsPage()),
                       ),
                     ),
+                    _Row(icon: Icons.swap_horiz_rounded, label: tr('from_spotify'), onTap: () => go(const SpotifyImportPage())),
                     _Row(
                       icon: Icons.star_rounded,
                       label: tr('favorites'),
